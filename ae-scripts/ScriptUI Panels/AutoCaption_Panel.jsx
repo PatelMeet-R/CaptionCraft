@@ -1,18 +1,11 @@
 ﻿// =============================================================================
-//  AutoCaption_Panel.jsx  v4.0  (CaptionPro-style Workflow)
+//  AutoCaption_Panel.jsx  v4.2  (2-Screen UI: Captions + Settings)
 //  Dockable ScriptUI Panel for After Effects 2024+
-//
-//  WORKFLOW:
-//    1. Select Composition & Target Layer (or Sync Active)
-//    2. Pick Language (Hinglish / Hindi / English) & Style Template (or Plain Text)
-//    3. Click GENERATE CAPTIONS — no JSON files to manage!
-//
-//  Text layers are generated directly ABOVE the selected comp layer.
 // =============================================================================
 
 (function AutoCaptionPanel(thisObj) {
 
-var VERSION      = "4.0";
+var VERSION       = "4.2";
 var PYTHON_EXE   = "C:\\Users\\Asus\\AppData\\Local\\Programs\\Python\\Python311\\python.exe";
 var TRANSCRIBE_PY = "d:\\caption project\\tools\\transcribe.py";
 
@@ -376,27 +369,88 @@ function findBestFontIndex(entries, candidates) {
     return 0;
 }
 
-function filterFontsByQuery(entries, query) {
-    var q = trimStr(query).toLowerCase();
-    if (!q) { return entries.slice(); }
+// -----------------------------------------------------------------------------
+//  USER SETTINGS (Persistent defaults for font, size, karaoke highlight color)
+// -----------------------------------------------------------------------------
+var KARAOKE_COLOR_PRESETS = [
+    { label: "Gold Yellow (#FFD700)", hex: "#FFD700" },
+    { label: "Cyan (#00FFFF)",        hex: "#00FFFF" },
+    { label: "Neon Green (#39FF14)",  hex: "#39FF14" },
+    { label: "Orange (#FF8C00)",      hex: "#FF8C00" },
+    { label: "Magenta (#FF00FF)",     hex: "#FF00FF" },
+    { label: "Red (#FF3333)",         hex: "#FF3333" },
+    { label: "White (#FFFFFF)",       hex: "#FFFFFF" },
+    { label: "Custom Hex",            hex: ""        }
+];
 
-    var rawTokens = q.split(/\s+/);
-    var tokens = [];
-    for (var t = 0; t < rawTokens.length; t++) {
-        if (rawTokens[t]) { tokens.push(rawTokens[t]); }
-    }
-    if (tokens.length === 0) { return entries.slice(); }
+function getDefaultUserSettings() {
+    return {
+        defaultFontPs:  "",
+        defaultSize:    85,
+        karaokeHex:     "#FFD700"
+    };
+}
 
-    var out = [];
-    for (var i = 0; i < entries.length; i++) {
-        var hay = (entries[i].label + " " + entries[i].psName).toLowerCase();
-        var ok = true;
-        for (var k = 0; k < tokens.length; k++) {
-            if (hay.indexOf(tokens[k]) === -1) { ok = false; break; }
+function normalizeHexColor(hex, fallback) {
+    var clean = trimStr(hex).replace(/^#/, "").toUpperCase();
+    if (/^[0-9A-F]{6}$/.test(clean)) { return "#" + clean; }
+    return fallback || "#FFD700";
+}
+
+function hexToRgbNorm(hex) {
+    var h = normalizeHexColor(hex, "#FFD700").substring(1);
+    return [
+        parseInt(h.substring(0, 2), 16) / 255,
+        parseInt(h.substring(2, 4), 16) / 255,
+        parseInt(h.substring(4, 6), 16) / 255
+    ];
+}
+
+function intColorToHex(colorInt) {
+    var hex = (colorInt & 0xFFFFFF).toString(16).toUpperCase();
+    while (hex.length < 6) { hex = "0" + hex; }
+    return "#" + hex;
+}
+
+function getSettingsFile() {
+    var dir = new Folder(Folder.userData.fsName + "\\AutoCaption");
+    if (!dir.exists) { try { dir.create(); } catch (e) {} }
+    return new File(dir.fsName + "\\settings.json");
+}
+
+function loadUserSettings() {
+    var def = getDefaultUserSettings();
+    try {
+        var f = getSettingsFile();
+        if (f.exists && f.open("r")) {
+            var raw = f.read();
+            f.close();
+            var parsed = JSON_AC.parse(raw);
+            if (parsed) {
+                if (typeof parsed.defaultFontPs === "string") { def.defaultFontPs = trimStr(parsed.defaultFontPs); }
+                if (!isNaN(Number(parsed.defaultSize)) && Number(parsed.defaultSize) >= 0) {
+                    def.defaultSize = Number(parsed.defaultSize);
+                }
+                if (typeof parsed.karaokeHex === "string") {
+                    def.karaokeHex = normalizeHexColor(parsed.karaokeHex, "#FFD700");
+                }
+            }
         }
-        if (ok) { out.push(entries[i]); }
-    }
-    return out;
+    } catch (e) {}
+    return def;
+}
+
+function saveUserSettings(settingsObj) {
+    try {
+        var f = getSettingsFile();
+        f.encoding = "UTF-8";
+        if (f.open("w")) {
+            f.write(JSON_AC.stringify(settingsObj));
+            f.close();
+            return true;
+        }
+    } catch (e) {}
+    return false;
 }
 
 // -----------------------------------------------------------------------------
@@ -1048,13 +1102,12 @@ function buildUI(root) {
     var w = isPanel ? root : new Window("palette", "AutoCaption v" + VERSION, undefined, { resizeable: true });
     w.orientation   = "column";
     w.alignChildren = ["fill", "top"];
-    w.spacing = 6;
-    w.margins = 10;
+    w.spacing = 4;
+    w.margins = 7;
 
     var ST = {
         fonts: loadSystemFonts(),
-        filteredFonts: [],
-        lastFontQuery: "__INIT__",
+        settings: loadUserSettings(),
         comps: [],        // Array of CompItem matching ddComp indices
         layers: [],       // Array of Layer (index 0 = null meaning Entire Comp)
         cachedWords: null,
@@ -1062,113 +1115,125 @@ function buildUI(root) {
         lastProjectItems: -1,
         busy: false
     };
-    ST.filteredFonts = ST.fonts.slice();
 
-    // ---- HEADER ----
+    var fontLabels = [];
+    for (var fi = 0; fi < ST.fonts.length; fi++) { fontLabels.push(ST.fonts[fi].label); }
+
+    // ---- HEADER + NAVIGATION TABS ----
     var hdr = w.add("group");
     hdr.orientation = "row";
     hdr.alignment   = ["fill", "top"];
     hdr.alignChildren = ["left", "center"];
+    hdr.spacing = 4;
     var lblTitle = hdr.add("statictext", undefined, "AUTO CAPTION  v" + VERSION);
-    try { lblTitle.graphics.font = ScriptUI.newFont("dialog", "BOLD", 13); } catch (e) {}
-    var lblSub = hdr.add("statictext", undefined, "Local CUDA AI");
-    try { lblSub.graphics.foregroundColor = lblSub.graphics.newPen(lblSub.graphics.PenType.SOLID_COLOR, [0.45, 0.78, 1.0], 1); } catch (e) {}
+    try { lblTitle.graphics.font = ScriptUI.newFont("dialog", "BOLD", 12); } catch (e) {}
+
+    var navGroup = hdr.add("group");
+    navGroup.orientation = "row";
+    navGroup.alignment   = ["right", "center"];
+    navGroup.spacing     = 3;
+    var btnTabCaptions = navGroup.add("button", undefined, "Captions");
+    btnTabCaptions.preferredSize.width = 64;
+    var btnTabSettings = navGroup.add("button", undefined, "Settings");
+    btnTabSettings.preferredSize.width = 62;
+
+    // ---- STACKED SCREENS: CAPTIONS | SETTINGS ----
+    var viewStack = w.add("group");
+    viewStack.orientation   = "stack";
+    viewStack.alignment     = ["fill", "fill"];
+    viewStack.alignChildren = ["fill", "top"];
+
+    var screenCaptions = viewStack.add("group");
+    screenCaptions.orientation   = "column";
+    screenCaptions.alignChildren = ["fill", "top"];
+    screenCaptions.spacing       = 4;
+
+    var screenSettings = viewStack.add("group");
+    screenSettings.orientation   = "column";
+    screenSettings.alignChildren = ["fill", "top"];
+    screenSettings.spacing       = 6;
+    screenSettings.visible       = false;
+
+    // =========================================================================
+    //  SCREEN 1: CAPTIONS GENERATOR
+    // =========================================================================
 
     // ---- 1. SOURCE (COMP & LAYER) ----
-    var pSource = w.add("panel", undefined, "1. Target Comp & Layer");
+    var pSource = screenCaptions.add("panel", undefined, "1. Target Comp & Layer");
     pSource.orientation   = "column";
     pSource.alignChildren = ["fill", "top"];
-    pSource.spacing = 5;
-    pSource.margins = [8, 12, 8, 8];
+    pSource.spacing = 3;
+    pSource.margins = [6, 9, 6, 6];
 
     var rowComp = pSource.add("group");
     rowComp.orientation = "row";
     rowComp.alignChildren = ["left", "center"];
-    rowComp.add("statictext", undefined, "Comp:").preferredSize.width = 45;
+    rowComp.add("statictext", undefined, "Comp:").preferredSize.width = 42;
     var ddComp = rowComp.add("dropdownlist", undefined, []);
     ddComp.alignment = ["fill", "center"];
     var btnSync = rowComp.add("button", undefined, "Sync");
-    btnSync.preferredSize.width = 50;
+    btnSync.preferredSize.width = 48;
     btnSync.helpTip = "Detect active composition and selected timeline layer";
 
     var rowLayer = pSource.add("group");
     rowLayer.orientation = "row";
     rowLayer.alignChildren = ["left", "center"];
-    rowLayer.add("statictext", undefined, "Layer:").preferredSize.width = 45;
+    rowLayer.add("statictext", undefined, "Layer:").preferredSize.width = 42;
     var ddLayer = rowLayer.add("dropdownlist", undefined, []);
     ddLayer.alignment = ["fill", "center"];
 
-    var lblSourceInfo = pSource.add("statictext", undefined, "Open a comp or select a layer, then click Sync.", { multiline: true });
-    lblSourceInfo.preferredSize.height = 26;
+    var lblSourceInfo = pSource.add("statictext", undefined, "Open a comp or select a layer, then click Sync.");
     try { lblSourceInfo.graphics.foregroundColor = lblSourceInfo.graphics.newPen(lblSourceInfo.graphics.PenType.SOLID_COLOR, [0.7, 0.7, 0.7], 1); } catch (e) {}
 
     var rowLang = pSource.add("group");
     rowLang.orientation = "row";
     rowLang.alignChildren = ["left", "center"];
-    rowLang.spacing = 6;
+    rowLang.spacing = 5;
     rowLang.add("statictext", undefined, "Language:");
     var langLabels = [];
     for (var li = 0; li < LANGUAGES.length; li++) { langLabels.push(LANGUAGES[li].label); }
     var ddLang = rowLang.add("dropdownlist", undefined, langLabels);
     ddLang.selection = 0; // Hinglish default
-    ddLang.preferredSize.width = 135;
+    ddLang.preferredSize.width = 128;
 
     rowLang.add("statictext", undefined, "Model:");
     var ddModel = rowLang.add("dropdownlist", undefined, ["tiny", "base", "small", "medium", "large-v3"]);
     ddModel.selection = 3; // medium offline CUDA default
-    ddModel.preferredSize.width = 72;
+    ddModel.preferredSize.width = 70;
 
-    // ---- 2. STYLE, FONT SEARCH, WORDS & LINES ----
-    var pStyle = w.add("panel", undefined, "2. Style & Typography");
+    // ---- 2. STYLE, WORDS & LINES ----
+    var pStyle = screenCaptions.add("panel", undefined, "2. Style & Typography");
     pStyle.orientation   = "column";
     pStyle.alignChildren = ["fill", "top"];
-    pStyle.spacing = 5;
-    pStyle.margins = [8, 12, 8, 8];
+    pStyle.spacing = 3;
+    pStyle.margins = [6, 9, 6, 6];
 
     var rowTpl = pStyle.add("group");
     rowTpl.orientation = "row";
     rowTpl.alignChildren = ["left", "center"];
-    rowTpl.add("statictext", undefined, "Template:").preferredSize.width = 58;
+    rowTpl.add("statictext", undefined, "Template:").preferredSize.width = 56;
     var ddTpl = rowTpl.add("dropdownlist", undefined, STYLE_KEYS);
     ddTpl.selection = 0;
     ddTpl.alignment = ["fill", "center"];
 
-    var lblTplDesc = pStyle.add("statictext", undefined, STYLES[STYLE_KEYS[0]].desc, { multiline: true });
-    lblTplDesc.preferredSize.height = 26;
-    try { lblTplDesc.graphics.foregroundColor = lblTplDesc.graphics.newPen(lblTplDesc.graphics.PenType.SOLID_COLOR, [0.72, 0.72, 0.72], 1); } catch (e) {}
-
-    var rowFontSearch = pStyle.add("group");
-    rowFontSearch.orientation = "row";
-    rowFontSearch.alignChildren = ["left", "center"];
-    rowFontSearch.spacing = 4;
-    rowFontSearch.add("statictext", undefined, "Search:").preferredSize.width = 58;
-    var etFontSearch = rowFontSearch.add("edittext", undefined, "");
-    etFontSearch.alignment = ["fill", "center"];
-    etFontSearch.helpTip = "Type part of font name (e.g. 'mont extra' or 'anton')";
-    var btnClearFont = rowFontSearch.add("button", undefined, "X");
-    btnClearFont.preferredSize.width = 24;
-    btnClearFont.helpTip = "Clear font search";
-    var lblFontCount = rowFontSearch.add("statictext", undefined, ST.fonts.length + " fonts");
-    lblFontCount.preferredSize.width = 52;
-
     var rowFont = pStyle.add("group");
     rowFont.orientation = "row";
     rowFont.alignChildren = ["left", "center"];
-    rowFont.add("statictext", undefined, "Font:").preferredSize.width = 58;
-    var ddFont = rowFont.add("dropdownlist", undefined, []);
+    rowFont.add("statictext", undefined, "Font:").preferredSize.width = 56;
+    var ddFont = rowFont.add("dropdownlist", undefined, fontLabels);
     ddFont.alignment = ["fill", "center"];
 
     // Separate Words Options vs Lines Options
     var pWords = pStyle.add("panel", undefined, "Words Options");
     pWords.orientation   = "column";
     pWords.alignChildren = ["fill", "top"];
-    pWords.spacing = 4;
-    pWords.margins = [6, 10, 6, 6];
+    pWords.spacing = 3;
+    pWords.margins = [5, 8, 5, 4];
 
     var rowWMode = pWords.add("group");
     rowWMode.orientation = "row";
     rowWMode.alignChildren = ["left", "center"];
-    rowWMode.add("statictext", undefined, "Mode:").preferredSize.width = 42;
+    rowWMode.add("statictext", undefined, "Mode:").preferredSize.width = 40;
     var wModeLabels = [];
     for (var wmi = 0; wmi < WORD_DISPLAY_MODES.length; wmi++) { wModeLabels.push(WORD_DISPLAY_MODES[wmi].label); }
     var ddWordMode = rowWMode.add("dropdownlist", undefined, wModeLabels);
@@ -1181,7 +1246,7 @@ function buildUI(root) {
     rowWProps.spacing = 8;
     rowWProps.add("statictext", undefined, "Pop %:");
     var etPopScale = rowWProps.add("edittext", undefined, "100");
-    etPopScale.preferredSize.width = 38;
+    etPopScale.preferredSize.width = 36;
     etPopScale.helpTip = "100 = steady scale (no pop), 115-125 = pop zoom";
     var chkMultiColor = rowWProps.add("checkbox", undefined, "Multi-Color");
     chkMultiColor.value = true;
@@ -1191,13 +1256,13 @@ function buildUI(root) {
     var pLines = pStyle.add("panel", undefined, "Lines Options");
     pLines.orientation   = "column";
     pLines.alignChildren = ["fill", "top"];
-    pLines.spacing = 4;
-    pLines.margins = [6, 10, 6, 6];
+    pLines.spacing = 3;
+    pLines.margins = [5, 8, 5, 4];
 
     var rowL1 = pLines.add("group");
     rowL1.orientation = "row";
     rowL1.alignChildren = ["left", "center"];
-    rowL1.spacing = 6;
+    rowL1.spacing = 5;
     rowL1.add("statictext", undefined, "Wds:");
     var etWpl      = rowL1.add("edittext", undefined, "4");    etWpl.preferredSize.width = 30;
     rowL1.add("statictext", undefined, "Chars:");
@@ -1208,9 +1273,9 @@ function buildUI(root) {
     var rowL2 = pLines.add("group");
     rowL2.orientation = "row";
     rowL2.alignChildren = ["left", "center"];
-    rowL2.spacing = 6;
+    rowL2.spacing = 5;
     rowL2.add("statictext", undefined, "Size:");
-    var etSize    = rowL2.add("edittext", undefined, "85");    etSize.preferredSize.width = 38;
+    var etSize    = rowL2.add("edittext", undefined, "85");    etSize.preferredSize.width = 36;
     rowL2.add("statictext", undefined, "Pos Y:");
     var etPosY    = rowL2.add("edittext", undefined, "0.78");  etPosY.preferredSize.width = 38;
     var chkShadow = rowL2.add("checkbox", undefined, "Shadow"); chkShadow.value = true;
@@ -1218,34 +1283,96 @@ function buildUI(root) {
     chkCache.helpTip = "Reuse previous transcript for this comp/layer/language";
 
     // ---- 3. GENERATE + PROGRESS ----
-    var pRun = w.add("panel", undefined, "3. Generate");
+    var pRun = screenCaptions.add("panel", undefined, "3. Generate");
     pRun.orientation   = "column";
     pRun.alignChildren = ["fill", "top"];
-    pRun.spacing = 5;
-    pRun.margins = [8, 12, 8, 8];
+    pRun.spacing = 3;
+    pRun.margins = [6, 9, 6, 6];
 
     var btnGenerate = pRun.add("button", undefined, "GENERATE CAPTIONS");
-    btnGenerate.preferredSize.height = 38;
+    btnGenerate.preferredSize.height = 32;
 
     var rowSecondary = pRun.add("group");
     rowSecondary.orientation = "row";
     rowSecondary.alignment   = ["fill", "top"];
-    rowSecondary.spacing     = 5;
+    rowSecondary.spacing     = 4;
     var btnRestyle = rowSecondary.add("button", undefined, "Re-style");
     btnRestyle.helpTip = "Apply a new Template/Font instantly without re-transcribing";
     var btnClear   = rowSecondary.add("button", undefined, "Clear");
     var btnCancel  = rowSecondary.add("button", undefined, "Stop");
     btnCancel.enabled = false;
     var btnHelp    = rowSecondary.add("button", undefined, "?");
-    btnHelp.preferredSize.width = 28;
+    btnHelp.preferredSize.width = 26;
 
     var lblStatus = pRun.add("statictext", undefined, "Ready.");
     lblStatus.alignment = ["fill", "top"];
     var pbar = pRun.add("progressbar", undefined, 0, 100);
-    pbar.preferredSize.height = 8;
+    pbar.preferredSize.height = 7;
 
     var txLog = pRun.add("edittext", undefined, "", { multiline: true, readonly: true, scrollable: true });
-    txLog.preferredSize.height = 54;
+    txLog.preferredSize.height = 40;
+
+    // =========================================================================
+    //  SCREEN 2: DEFAULT SETTINGS
+    // =========================================================================
+    var pDef = screenSettings.add("panel", undefined, "Default Caption Settings");
+    pDef.orientation   = "column";
+    pDef.alignChildren = ["fill", "top"];
+    pDef.spacing = 8;
+    pDef.margins = [8, 14, 8, 10];
+
+    var rowDefFont = pDef.add("group");
+    rowDefFont.orientation = "row";
+    rowDefFont.alignChildren = ["left", "center"];
+    rowDefFont.add("statictext", undefined, "Default Font:").preferredSize.width = 96;
+    var defFontItems = ["[Use Template Font]"].concat(fontLabels);
+    var ddDefFont = rowDefFont.add("dropdownlist", undefined, defFontItems);
+    ddDefFont.alignment = ["fill", "center"];
+
+    var rowDefSize = pDef.add("group");
+    rowDefSize.orientation = "row";
+    rowDefSize.alignChildren = ["left", "center"];
+    rowDefSize.spacing = 6;
+    rowDefSize.add("statictext", undefined, "Default Size:").preferredSize.width = 96;
+    var etDefSize = rowDefSize.add("edittext", undefined, String(ST.settings.defaultSize));
+    etDefSize.preferredSize.width = 55;
+    rowDefSize.add("statictext", undefined, "(0 = use template size)");
+
+    var rowDefKar = pDef.add("group");
+    rowDefKar.orientation = "row";
+    rowDefKar.alignChildren = ["left", "center"];
+    rowDefKar.spacing = 6;
+    rowDefKar.add("statictext", undefined, "Karaoke Color:").preferredSize.width = 96;
+    var karLabels = [];
+    for (var ki = 0; ki < KARAOKE_COLOR_PRESETS.length; ki++) { karLabels.push(KARAOKE_COLOR_PRESETS[ki].label); }
+    var ddDefKaraoke = rowDefKar.add("dropdownlist", undefined, karLabels);
+    ddDefKaraoke.alignment = ["fill", "center"];
+
+    var rowDefHex = pDef.add("group");
+    rowDefHex.orientation = "row";
+    rowDefHex.alignChildren = ["left", "center"];
+    rowDefHex.spacing = 6;
+    rowDefHex.add("statictext", undefined, "Color Hex:").preferredSize.width = 96;
+    var etDefKaraokeHex = rowDefHex.add("edittext", undefined, ST.settings.karaokeHex);
+    etDefKaraokeHex.preferredSize.width = 72;
+    var swatchPreview = rowDefHex.add("panel", undefined, "");
+    swatchPreview.preferredSize = [26, 20];
+    var btnPickColor = rowDefHex.add("button", undefined, "Pick...");
+    btnPickColor.preferredSize.width = 52;
+
+    var rowDefBtns = screenSettings.add("group");
+    rowDefBtns.orientation = "row";
+    rowDefBtns.alignment   = ["fill", "top"];
+    rowDefBtns.spacing     = 6;
+    var btnSaveSettings  = rowDefBtns.add("button", undefined, "Save Defaults");
+    btnSaveSettings.preferredSize.height = 30;
+    var btnResetSettings = rowDefBtns.add("button", undefined, "Reset");
+    btnResetSettings.preferredSize.height = 30;
+    var btnBackCaptions  = rowDefBtns.add("button", undefined, "Back");
+    btnBackCaptions.preferredSize.height = 30;
+
+    var lblSettingsStatus = screenSettings.add("statictext", undefined, "Settings apply across templates & are saved locally.");
+    try { lblSettingsStatus.graphics.foregroundColor = lblSettingsStatus.graphics.newPen(lblSettingsStatus.graphics.PenType.SOLID_COLOR, [0.7, 0.7, 0.7], 1); } catch (e) {}
 
     // -------------------------------------------------------------------------
     //  UI HELPERS
@@ -1390,39 +1517,56 @@ function buildUI(root) {
         safeLayout();
     }
 
-    function getSelectedFontEntry() {
-        if (!ddFont.selection || ST.filteredFonts.length === 0) { return null; }
-        return ST.filteredFonts[ddFont.selection.index] || null;
+    function switchScreen(tabName) {
+        var showSettings = (tabName === "settings");
+        screenCaptions.visible = !showSettings;
+        screenSettings.visible = showSettings;
+        btnTabCaptions.enabled = showSettings;
+        btnTabSettings.enabled = !showSettings;
+        safeLayout();
     }
 
-    function applyFontFilter(queryText, preferredPsName) {
-        var q = trimStr(queryText);
-        var prevSelected = preferredPsName;
-        if (!prevSelected) {
-            var curFont = getSelectedFontEntry();
-            if (curFont) { prevSelected = curFont.psName; }
-        }
+    function updateSwatchColor(hex) {
+        var norm = normalizeHexColor(hex, "#FFD700");
+        var rgb = hexToRgbNorm(norm);
+        try {
+            swatchPreview.graphics.backgroundColor = swatchPreview.graphics.newBrush(
+                swatchPreview.graphics.BrushType.SOLID_COLOR,
+                [rgb[0], rgb[1], rgb[2], 1]
+            );
+        } catch (e) {}
+    }
 
-        ST.lastFontQuery = q;
-        ST.filteredFonts = filterFontsByQuery(ST.fonts, q);
-        ddFont.removeAll();
-
-        if (ST.filteredFonts.length === 0) {
-            ddFont.add("item", "(No fonts match '" + q + "')");
-            ddFont.selection = 0;
-            lblFontCount.text = "0 / " + ST.fonts.length;
-            return;
-        }
-
-        var selIdx = 0;
-        for (var i = 0; i < ST.filteredFonts.length; i++) {
-            ddFont.add("item", ST.filteredFonts[i].label);
-            if (prevSelected && ST.filteredFonts[i].psName === prevSelected) {
-                selIdx = i;
+    function syncSettingsToSettingsUI() {
+        // Default font dropdown (0 = [Use Template Font])
+        var defFontIdx = 0;
+        if (ST.settings.defaultFontPs) {
+            for (var fi2 = 0; fi2 < ST.fonts.length; fi2++) {
+                if (ST.fonts[fi2].psName === ST.settings.defaultFontPs) {
+                    defFontIdx = fi2 + 1;
+                    break;
+                }
             }
         }
-        ddFont.selection = selIdx;
-        lblFontCount.text = q ? (ST.filteredFonts.length + " / " + ST.fonts.length) : (ST.fonts.length + " fonts");
+        if (ddDefFont.items.length > defFontIdx) { ddDefFont.selection = ddDefFont.items[defFontIdx]; }
+        etDefSize.text = String(ST.settings.defaultSize);
+
+        var normHex = normalizeHexColor(ST.settings.karaokeHex, "#FFD700");
+        etDefKaraokeHex.text = normHex;
+        var presetIdx = KARAOKE_COLOR_PRESETS.length - 1;
+        for (var ki2 = 0; ki2 < KARAOKE_COLOR_PRESETS.length - 1; ki2++) {
+            if (KARAOKE_COLOR_PRESETS[ki2].hex === normHex) {
+                presetIdx = ki2;
+                break;
+            }
+        }
+        if (ddDefKaraoke.items.length > presetIdx) { ddDefKaraoke.selection = ddDefKaraoke.items[presetIdx]; }
+        updateSwatchColor(normHex);
+    }
+
+    function getSelectedFontEntry() {
+        if (!ddFont.selection || ST.fonts.length === 0) { return null; }
+        return ST.fonts[ddFont.selection.index] || null;
     }
 
     function updateLineFieldStates() {
@@ -1435,17 +1579,27 @@ function buildUI(root) {
 
     function applyTemplateToControls(tplKey) {
         var tpl = STYLES[tplKey] || STYLES[STYLE_KEYS[0]];
-        lblTplDesc.text = tpl.desc;
 
-        // Reset search filter when choosing a template so its matched font is visible
-        etFontSearch.text = "";
-        var bestIdx = findBestFontIndex(ST.fonts, tpl.fontCandidates);
-        var targetPs = ST.fonts[bestIdx] ? ST.fonts[bestIdx].psName : "";
-        applyFontFilter("", targetPs);
+        // Apply saved Default Font override if user configured one, else match template font
+        var targetFontIdx = -1;
+        if (ST.settings.defaultFontPs) {
+            for (var fi3 = 0; fi3 < ST.fonts.length; fi3++) {
+                if (ST.fonts[fi3].psName === ST.settings.defaultFontPs) {
+                    targetFontIdx = fi3;
+                    break;
+                }
+            }
+        }
+        if (targetFontIdx < 0) {
+            targetFontIdx = findBestFontIndex(ST.fonts, tpl.fontCandidates);
+        }
+        if (ddFont.items.length > targetFontIdx && targetFontIdx >= 0) {
+            ddFont.selection = ddFont.items[targetFontIdx];
+        }
 
         for (var wmi = 0; wmi < WORD_DISPLAY_MODES.length; wmi++) {
             if (WORD_DISPLAY_MODES[wmi].id === tpl.wordMode) {
-                ddWordMode.selection = wmi;
+                ddWordMode.selection = ddWordMode.items[wmi];
                 break;
             }
         }
@@ -1456,7 +1610,7 @@ function buildUI(root) {
         etWpl.text          = String(tpl.wpl);
         etMaxChars.text     = String(tpl.maxChars);
         etPause.text        = String(tpl.pause);
-        etSize.text         = String(tpl.size);
+        etSize.text         = String((ST.settings.defaultSize > 0) ? ST.settings.defaultSize : tpl.size);
         etPosY.text         = String(tpl.posY);
         chkShadow.value     = Boolean(tpl.shadow);
 
@@ -1474,6 +1628,8 @@ function buildUI(root) {
         var pauseVal = parseFloat(etPause.text);
         if (isNaN(pauseVal) || pauseVal < 0) { pauseVal = base.pause; }
 
+        var hiRgb = (wModeObj.id === "karaoke") ? hexToRgbNorm(ST.settings.karaokeHex) : base.hiColor;
+
         return {
             name:      tplKey,
             plain:     Boolean(base.plain),
@@ -1487,7 +1643,7 @@ function buildUI(root) {
                 popS:       popS,
                 caps:       chkCaps.value,
                 baseColor:  base.baseColor,
-                hiColor:    base.hiColor
+                hiColor:    hiRgb
             },
             line: {
                 wpl:      Math.max(1, parseInt(etWpl.text, 10) || base.wpl),
@@ -1557,20 +1713,82 @@ function buildUI(root) {
         if (ddTpl.selection) { applyTemplateToControls(ddTpl.selection.text); }
     };
 
-    ddWordMode.onChange = function () {
-        updateLineFieldStates();
+    btnTabCaptions.onClick = function () {
+        switchScreen("captions");
     };
 
-    etFontSearch.onChanging = function () {
-        if (trimStr(etFontSearch.text) !== ST.lastFontQuery) {
-            applyFontFilter(etFontSearch.text, null);
+    btnTabSettings.onClick = function () {
+        syncSettingsToSettingsUI();
+        switchScreen("settings");
+    };
+
+    btnBackCaptions.onClick = function () {
+        switchScreen("captions");
+    };
+
+    ddDefKaraoke.onChange = function () {
+        if (!ddDefKaraoke.selection) { return; }
+        var preset = KARAOKE_COLOR_PRESETS[ddDefKaraoke.selection.index];
+        if (preset && preset.hex) {
+            etDefKaraokeHex.text = preset.hex;
+            updateSwatchColor(preset.hex);
         }
     };
-    etFontSearch.onChange = etFontSearch.onChanging;
 
-    btnClearFont.onClick = function () {
-        etFontSearch.text = "";
-        applyFontFilter("", null);
+    etDefKaraokeHex.onChange = function () {
+        var norm = normalizeHexColor(etDefKaraokeHex.text, ST.settings.karaokeHex);
+        etDefKaraokeHex.text = norm;
+        updateSwatchColor(norm);
+    };
+
+    btnPickColor.onClick = function () {
+        var curInt = parseInt(normalizeHexColor(etDefKaraokeHex.text, "#FFD700").substring(1), 16);
+        var picked = -1;
+        try { picked = $.colorPicker(curInt); } catch (e) {}
+        if (picked !== -1 && picked !== undefined) {
+            var newHex = intColorToHex(picked);
+            etDefKaraokeHex.text = newHex;
+            ddDefKaraoke.selection = ddDefKaraoke.items[KARAOKE_COLOR_PRESETS.length - 1];
+            updateSwatchColor(newHex);
+        }
+    };
+
+    btnSaveSettings.onClick = function () {
+        var defFontIdx = ddDefFont.selection ? ddDefFont.selection.index : 0;
+        var defFontPs = (defFontIdx > 0 && ST.fonts[defFontIdx - 1]) ? ST.fonts[defFontIdx - 1].psName : "";
+        var defSize = parseFloat(etDefSize.text);
+        if (isNaN(defSize) || defSize < 0) { defSize = 85; }
+        var kHex = normalizeHexColor(etDefKaraokeHex.text, "#FFD700");
+
+        ST.settings = {
+            defaultFontPs: defFontPs,
+            defaultSize:   defSize,
+            karaokeHex:    kHex
+        };
+        var ok = saveUserSettings(ST.settings);
+        syncSettingsToSettingsUI();
+        applyTemplateToControls(ddTpl.selection ? ddTpl.selection.text : STYLE_KEYS[0]);
+
+        lblSettingsStatus.text = ok ? "Saved defaults! Applied to Captions tab." : "Applied in memory (could not write disk file).";
+        try {
+            lblSettingsStatus.graphics.foregroundColor = lblSettingsStatus.graphics.newPen(
+                lblSettingsStatus.graphics.PenType.SOLID_COLOR,
+                ok ? [0.35, 0.95, 0.55] : [1.0, 0.75, 0.25],
+                1
+            );
+        } catch (e) {}
+    };
+
+    btnResetSettings.onClick = function () {
+        ST.settings = getDefaultUserSettings();
+        saveUserSettings(ST.settings);
+        syncSettingsToSettingsUI();
+        applyTemplateToControls(ddTpl.selection ? ddTpl.selection.text : STYLE_KEYS[0]);
+        lblSettingsStatus.text = "Reset to factory defaults.";
+    };
+
+    ddWordMode.onChange = function () {
+        updateLineFieldStates();
     };
 
     btnCancel.onClick = function () {
@@ -1720,10 +1938,9 @@ function buildUI(root) {
             "1. Open your project and click Sync\n" +
             "   (auto-picks active comp & timeline layer)\n" +
             "2. Choose Language: Hinglish, Hindi, or English\n" +
-            "3. Pick a Template, search/pick Font, and adjust:\n" +
-            "   - Words Options: Mode (Word Reveal / Karaoke / 1 Word / Whole Line), Pop %, Multi-Color, ALL CAPS\n" +
-            "   - Lines Options: Wds/Line, Max Chars, Gap(s), Size, Pos Y, Shadow\n" +
-            "4. Click GENERATE CAPTIONS\n\n" +
+            "3. Pick a Template, Font, and adjust Words / Lines Options\n" +
+            "4. Use the Settings tab to save Default Font, Size, and Karaoke Color\n" +
+            "5. Click GENERATE CAPTIONS\n\n" +
             "Caption layers are placed directly ABOVE your selected layer.\n" +
             "Use Re-style after changing Font, Words, or Lines to update instantly."
         );
@@ -1731,7 +1948,9 @@ function buildUI(root) {
 
     // Init
     syncProjectComps(true);
+    syncSettingsToSettingsUI();
     applyTemplateToControls(STYLE_KEYS[0]);
+    switchScreen("captions");
 
     if (!isPanel) {
         w.center();

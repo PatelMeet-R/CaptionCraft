@@ -20,10 +20,9 @@ Local AI-powered After Effects ScriptUI panel for generating animated word-by-wo
   4. `Bold Yellow Cut` — Alternating yellow/white bold cut captions
   5. `Minimal Subtitle` — Sentence-case lower-third subtitle
   6. `Plain Text (No Style)` — Raw editable timed text layers (zero animators/effects/colors)
-- **Font Search & Picker**: Filter installed AE 2024+ system fonts live by partial name (`mont extra`, `anton`, etc.).
-- **Separated Words & Lines Options**:
-  - **Words Options**: Mode (`Reveal Word-by-Word`, `Karaoke Word Highlight`, `Single Word (1 Word)`, `Show Whole Line`), `Pop %`, `Multi-Color`, `ALL CAPS`
-  - **Lines Options**: `Wds`, `Chars`, `Gap(s)`, `Size`, `Pos Y`, `Shadow`
+- **2-Screen UI (`Captions` | `Settings`)**:
+  - **Captions Tab**: Comp/Layer picker, Language/Model, Template & Font picker, separated **Words Options** (`Mode`, `Pop %`, `Multi-Color`, `ALL CAPS`) and **Lines Options** (`Wds`, `Chars`, `Gap(s)`, `Size`, `Pos Y`, `Shadow`), plus Generate/Re-style/Clear.
+  - **Settings Tab**: Persistent defaults (`%APPDATA%\AutoCaption\settings.json`) for **Default Font**, **Default Size**, and **Karaoke Highlight Color** (preset list, hex input, or color picker).
 - **Instant Re-style & Undo**: Tweak template/font/words/lines and click **Re-style** without re-transcribing; `Ctrl+Z` undoes an entire caption pass at once.
 
 ---
