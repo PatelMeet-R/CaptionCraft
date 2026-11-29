@@ -30,6 +30,7 @@ import re
 import site
 import sys
 import sysconfig
+import time
 from pathlib import Path
 
 
@@ -307,14 +308,37 @@ def devanagari_to_hinglish(text: str) -> str:
 # ─────────────────────────────────────────────────────────────
 #  PROGRESS + AUDIO HELPERS
 # ─────────────────────────────────────────────────────────────
-def write_progress(progress_file: str, pct: int, message: str) -> None:
+def write_progress(progress_file: str, pct: int, message: str, eta_sec=None) -> None:
     if not progress_file:
         return
     try:
+        payload = {"pct": max(0, min(100, int(pct))), "msg": message}
+        if eta_sec is not None:
+            payload["eta_sec"] = max(0, int(round(float(eta_sec))))
         tmp = progress_file + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
-            json.dump({"pct": max(0, min(100, int(pct))), "msg": message}, f, ensure_ascii=False)
+            json.dump(payload, f, ensure_ascii=False)
         os.replace(tmp, progress_file)
+    except Exception:
+        pass
+
+
+def _write_pid_file(pid_file: str) -> None:
+    if not pid_file:
+        return
+    try:
+        with open(pid_file, "w", encoding="ascii") as pf:
+            pf.write(str(os.getpid()))
+    except Exception:
+        pass
+
+
+def _remove_file_quiet(path: str) -> None:
+    if not path:
+        return
+    try:
+        if os.path.isfile(path):
+            os.remove(path)
     except Exception:
         pass
 
@@ -459,6 +483,48 @@ def group_into_lines(
     return lines
 
 
+def _load_hinglish_dict(dict_path: str = None) -> tuple:
+    """Load initial_prompt hint and lowercase replacement mapping from JSON."""
+    p = Path(dict_path) if dict_path else Path(__file__).with_name("hinglish_dict.json")
+    if not p.is_file():
+        return "", {}
+    try:
+        with open(p, "r", encoding="utf-8-sig") as f:
+            data = json.load(f)
+        prompt = str(data.get("initial_prompt", "") or "").strip()
+        raw_rep = data.get("replacements", {}) or {}
+        reps = {}
+        for k, v in raw_rep.items():
+            ks = str(k).strip().lower()
+            vs = str(v).strip()
+            if ks and vs:
+                reps[ks] = vs
+        return prompt, reps
+    except Exception as e:
+        print(f"[WARN] Could not parse dictionary {p}: {e}")
+        return "", {}
+
+
+def _apply_dict_word(word: str, replacements: dict, allow_latin_target: bool) -> str:
+    if not replacements or not word:
+        return word
+    m = re.match(r"^([^\w\u0900-\u097f]*)(.*?)([^\w\u0900-\u097f]*)$", word)
+    if not m:
+        return word
+    prefix, core, suffix = m.groups()
+    if not core:
+        return word
+    hit = replacements.get(core.lower())
+    if hit and (allow_latin_target or _has_devanagari(hit)):
+        return prefix + hit + suffix
+    return word
+
+
+def strip_edge_punctuation(word: str) -> str:
+    """Remove leading/trailing sentence punctuation while keeping internal apostrophes."""
+    return re.sub(r"^[.,;:!?\"'«»()\[\]—–\-।॥]+|[.,;:!?\"'«»()\[\]—–\-।॥]+$", "", word).strip()
+
+
 def _load_whisper_model(model_size: str, device: str, compute_type: str):
     """Try offline local cache first; download only if model isn't cached yet."""
     from faster_whisper import WhisperModel
@@ -467,7 +533,13 @@ def _load_whisper_model(model_size: str, device: str, compute_type: str):
         return WhisperModel(model_size, device=device, compute_type=compute_type, local_files_only=True)
     except Exception:
         print(f"[INFO] Model '{model_size}' not in local cache; checking HuggingFace Hub...")
-        return WhisperModel(model_size, device=device, compute_type=compute_type, local_files_only=False)
+        try:
+            return WhisperModel(model_size, device=device, compute_type=compute_type, local_files_only=False)
+        except Exception as net_err:
+            raise RuntimeError(
+                f"Whisper model '{model_size}' is not downloaded locally and could not be downloaded ({net_err}). "
+                f"Connect to the internet once or select a cached model (tiny / medium)."
+            ) from net_err
 
 
 # ─────────────────────────────────────────────────────────────
@@ -486,6 +558,53 @@ def transcribe(
     offset: float = 0.0,
     output_path: str = None,
     progress_file: str = None,
+    dict_path: str = None,
+    extra_prompt: str = "",
+    strip_punct: bool = False,
+    pid_file: str = None,
+    cancel_file: str = None,
+) -> str:
+    _write_pid_file(pid_file)
+    try:
+        return _transcribe_inner(
+            video_path=video_path,
+            model_size=model_size,
+            language=language,
+            words_per_line=words_per_line,
+            pause_threshold=pause_threshold,
+            device=device,
+            compute_type=compute_type,
+            trim_start=trim_start,
+            trim_duration=trim_duration,
+            offset=offset,
+            output_path=output_path,
+            progress_file=progress_file,
+            dict_path=dict_path,
+            extra_prompt=extra_prompt,
+            strip_punct=strip_punct,
+            cancel_file=cancel_file,
+        )
+    finally:
+        _remove_file_quiet(pid_file)
+
+
+def _transcribe_inner(
+    video_path: str,
+    model_size: str = "medium",
+    language: str = "hinglish",
+    words_per_line: int = 5,
+    pause_threshold: float = 0.4,
+    device: str = "cuda",
+    compute_type: str = "float16",
+    trim_start: float = 0.0,
+    trim_duration: float = 0.0,
+    offset: float = 0.0,
+    output_path: str = None,
+    progress_file: str = None,
+    dict_path: str = None,
+    extra_prompt: str = "",
+    strip_punct: bool = False,
+    cancel_file: str = None,
 ) -> str:
     if not os.path.isfile(video_path):
         write_progress(progress_file, 0, f"File not found: {video_path}")
@@ -523,6 +642,14 @@ def transcribe(
     is_hinglish = lang_mode in ("hinglish", "hi-latn", "roman")
     whisper_lang = None if lang_mode == "auto" else ("hi" if is_hinglish else lang_mode)
 
+    dict_prompt, replacements = _load_hinglish_dict(dict_path)
+    prompt_parts = []
+    if dict_prompt and (whisper_lang == "en" or _has_devanagari(dict_prompt)):
+        prompt_parts.append(dict_prompt)
+    if extra_prompt and extra_prompt.strip():
+        prompt_parts.append(extra_prompt.strip())
+    merged_prompt = " ".join(prompt_parts).strip()
+
     def _run_model(dev: str, ctype: str):
         write_progress(progress_file, 15, f"Loading Whisper {model_size} ({dev})...")
         print(f"[2/5] Loading Whisper model  : {model_size} (device={dev}, compute_type={ctype})")
@@ -536,15 +663,21 @@ def transcribe(
             "vad_filter": True,
             "vad_parameters": {"min_silence_duration_ms": 300},
         }
-        if whisper_lang == "hi":
-            transcribe_kwargs["initial_prompt"] = "नमस्ते, यह हिंदी संवाद है।"
+        if merged_prompt:
+            transcribe_kwargs["initial_prompt"] = merged_prompt
 
         segments, info = model.transcribe(audio, **transcribe_kwargs)
         extracted = []
         total_dur = max(0.1, float(getattr(info, "duration", audio_dur) or audio_dur))
+        seg_t0 = time.monotonic()
         for seg in segments:
-            pct = 25 + int(min(65, (float(seg.end) / total_dur) * 65))
-            write_progress(progress_file, pct, f"Transcribing {seg.end:.1f}s / {total_dur:.1f}s...")
+            if cancel_file and os.path.isfile(cancel_file):
+                raise RuntimeError("Cancelled by user.")
+            ratio = min(0.99, max(0.01, float(seg.end) / total_dur))
+            elapsed = time.monotonic() - seg_t0
+            eta_sec = (elapsed * (1.0 - ratio) / ratio) if (ratio >= 0.03 and elapsed >= 0.4) else None
+            pct = 25 + int(min(65, ratio * 65))
+            write_progress(progress_file, pct, f"Transcribing {seg.end:.1f}s / {total_dur:.1f}s...", eta_sec=eta_sec)
             if seg.words is None:
                 continue
             for w in seg.words:
@@ -552,7 +685,15 @@ def transcribe(
                 if not clean:
                     continue
                 if is_hinglish:
+                    clean = _apply_dict_word(clean, replacements, allow_latin_target=True)
                     clean = devanagari_to_hinglish(clean)
+                    clean = _apply_dict_word(clean, replacements, allow_latin_target=True)
+                else:
+                    clean = _apply_dict_word(clean, replacements, allow_latin_target=False)
+                if strip_punct:
+                    clean = strip_edge_punctuation(clean)
+                if not clean:
+                    continue
                 extracted.append({
                     "word": clean,
                     "start": round(float(w.start) + float(offset), 4),
@@ -631,8 +772,24 @@ if __name__ == "__main__":
     parser.add_argument("--offset", default=0.0, type=float, help="Timeline offset added to output timestamps (seconds)")
     parser.add_argument("--output", default=None, help="Output JSON path")
     parser.add_argument("--progress-file", default=None, help="Optional live JSON progress output path")
+    parser.add_argument("--dict", dest="dict_path", default=None, help="Path to Hinglish dictionary JSON")
+    parser.add_argument("--extra-prompt", default="", help="Additional initial_prompt keywords for Whisper")
+    parser.add_argument("--strip-punct", action="store_true", help="Strip leading/trailing punctuation")
+    parser.add_argument("--pid-file", default=None, help="Write active Python PID here while running")
+    parser.add_argument("--cancel-file", default=None, help="Stop cleanly if this file appears")
+    parser.add_argument("--check", action="store_true", help="Print pre-flight CUDA device count and exit")
 
     args = parser.parse_args()
+
+    if args.check:
+        try:
+            import ctranslate2
+            cnt = ctranslate2.get_cuda_device_count()
+            print(f"CUDA_DEVICES:{cnt}")
+            sys.exit(0)
+        except Exception as exc:
+            print(f"CUDA_ERROR:{exc}")
+            sys.exit(1)
 
     if args.job:
         with open(args.job, "r", encoding="utf-8-sig") as jf:
@@ -649,6 +806,12 @@ if __name__ == "__main__":
         args.offset = float(job.get("offset", args.offset))
         args.output = job.get("output", args.output)
         args.progress_file = job.get("progress_file", args.progress_file)
+        args.dict_path = job.get("dict_path", args.dict_path)
+        args.extra_prompt = job.get("extra_prompt", args.extra_prompt)
+        args.pid_file = job.get("pid_file", args.pid_file)
+        args.cancel_file = job.get("cancel_file", args.cancel_file)
+        if "strip_punct" in job:
+            args.strip_punct = bool(job["strip_punct"])
 
     if not args.input:
         parser.error("--input or --job with 'input' is required")
@@ -666,4 +829,9 @@ if __name__ == "__main__":
         offset=args.offset,
         output_path=args.output,
         progress_file=args.progress_file,
+        dict_path=args.dict_path,
+        extra_prompt=args.extra_prompt,
+        strip_punct=args.strip_punct,
+        pid_file=args.pid_file,
+        cancel_file=args.cancel_file,
     )

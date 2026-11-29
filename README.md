@@ -1,29 +1,30 @@
-# AutoCaption — After Effects Plugin (v4.0)
+# AutoCaption — After Effects Plugin (v4.2.5)
 
-Local AI-powered After Effects ScriptUI panel for generating animated word-by-word captions or plain timed text layers directly above any composition or layer — no external `.json` workflow required.
+Local AI-powered After Effects ScriptUI panel for generating animated word-by-word captions or plain timed text layers directly above any composition, work area, or batch of cut pre-comp layers — no external `.json` workflow required.
 
 ---
 
-## ✨ Features (v4.0)
+## ✨ Features (v4.2.5)
 
-- **One-Click CaptionPro-style Workflow**: Pick Comp & Target Layer -> Choose Language & Template -> Click **GENERATE CAPTIONS**.
-- **Works With Pre-Comps, Video/Audio Layers, or Full Comps**: Automatically reads direct layer media or exports AE audio (`Wavform` / `AIFF`) cleanly for nested pre-comps, placing caption layers directly **above** the selected comp layer.
-- **Offline CUDA Whisper AI**: Runs `faster-whisper` (`medium` / `tiny` / `base` / `small` / `large-v3`) locally on NVIDIA GPU with automatic CPU fallback and live progress updates in AE.
-- **Languages**:
-  - **Hinglish (Roman Hindi)**: Accurate Hindi speech recognition converted to clean Romanized Hinglish (e.g. `MANDIRA SUNO...`, `KYA RISHTA HAI HAMARA?`)
-  - **Hindi (Devanagari)**: Native Devanagari script
+- **One-Click CaptionPro-style Workflow**: Pick Target -> Choose Language & Template -> Click **GENERATE CAPTIONS**.
+- **Flexible Targets**: Caption `[Entire Comp]`, `[Work Area Only]`, `[Batch: Selected Layers]` (transcribes continuous comp span once for context, maps words to each cut pre-comp by time, and places captions above each layer), or a single layer.
+- **Offline CUDA Whisper AI + Hinglish Dictionary**: Runs `faster-whisper` (`medium` / `tiny` / `base` / `small` / `large-v3`) locally on NVIDIA GPU with live **ETA** progress updates, **Cancel** button that terminates the active Python process by PID, `tools/hinglish_dict.json` replacements, `initial_prompt` hints, and edge punctuation stripping.
+- **Languages & Devanagari Font Guard**:
+  - **Hinglish (Roman Hindi)**: Accurate Hindi speech recognition converted to clean Romanized Hinglish
+  - **Hindi (Devanagari)**: Native Devanagari script with dedicated **Hindi Font** setting + Devanagari glyph check
   - **English** / **Auto Detect**
 - **Multiple Style Templates + Plain Text**:
-  1. `Shivam Style (Multi-Color)` — Word-by-word reveal, random multi-color words, steady font scale (no pop), ALL CAPS, shadow
-  2. `Karaoke Highlight` — Crisp white line with bright yellow word highlight & pop
-  3. `Clean White Pop` — Word-by-word white ALL CAPS pop-in
+  1. `Shivam Style (Multi-Color)` — Word-by-word reveal, random multi-color words, steady scale, ALL CAPS, shadow
+  2. `Karaoke Highlight` — Crisp white line with bright highlight color & scale pop
+  3. `Clean White Pop` — Word-by-word white ALL CAPS scale overshoot
   4. `Bold Yellow Cut` — Alternating yellow/white bold cut captions
   5. `Minimal Subtitle` — Sentence-case lower-third subtitle
   6. `Plain Text (No Style)` — Raw editable timed text layers (zero animators/effects/colors)
-- **2-Screen UI (`Captions` | `Settings`)**:
-  - **Captions Tab**: Comp/Layer picker, Language/Model, Template & Font picker, separated **Words Options** (`Mode`, `Pop %`, `Multi-Color`, `ALL CAPS`) and **Lines Options** (`Wds`, `Chars`, `Gap(s)`, `Size`, `Pos Y`, `Shadow`), plus Generate/Re-style/Clear.
-  - **Settings Tab**: Persistent defaults (`%APPDATA%\AutoCaption\settings.json`) for **Default Font**, **Default Size**, and **Karaoke Highlight Color** (preset list, hex input, or color picker).
-- **Instant Re-style & Undo**: Tweak template/font/words/lines and click **Re-style** without re-transcribing; `Ctrl+Z` undoes an entire caption pass at once.
+- **3-Screen UI (`Captions` | `Edit` | `Settings`)**:
+  - **Captions Tab**: Comp/Target picker (`Entire`, `Work Area`, `Batch`, or Layer), Language/Model, Template picker, separated **Words Options** (`Mode`, `Anim` [`Steady`, `Scale Overshoot`, `Slide Up + Fade`], `Pop %`, `Multi-Color`, `CAPS`) and **Lines Options** (`Wds`, `Chars`, `Size`, `Nudge(ms)`, `Pos Y` + `Safe` 0.78 snap + non-rendering `Guide` Reels/Shorts overlay toggle, `Shadow`, `Cache`), plus `ACAP_CTRL` Master Controller Null parenting and **Cancel** + ETA progress bar.
+  - **Edit Tab**: Select any Timeline text layer, click **Load** to load its text into the editor, make changes (including Enter line breaks), and click **Apply & Regenerate** to update and re-animate that specific text layer.
+  - **Settings Tab**: Persistent defaults (`%APPDATA%\AutoCaption\settings.json`) for **Default Font**, **Hindi Font (Devanagari)**, **Default Size**, **Word Gap (s)**, **Lines (1–3 stacked lines)**, **Sync Offset (ms)**, **Default Lang & Model**, **Stroke** (enable, width, hex + picker), **Karaoke Highlight Color**, **No Repeat Color**, **Strip Punct**, **`ACAP_CTRL` Null**, **Res-Aware Scale** (`comp.height / 1920`), **Custom Prompt + Dict**, plus live **Pre-flight Status** (Python, CUDA, Model cached, Project saved).
+- **In-Place Re-style & Resolution Scaling**: Clicking **Re-style** updates existing `ACAP_*` layers in place (template, size, colors, stroke, shadow, Pos Y, offset/nudge, animators) scaled cleanly across `1080x1920`, `1080x1080`, `16:9`, and `4K`; `Ctrl+Z` undoes an entire pass at once.
 
 ---
 
@@ -54,11 +55,11 @@ In After Effects:
 
 ## 🎬 Usage
 
-1. Open your project and select a Composition (or select a layer in your Timeline), then click **Sync** in the panel.
-2. Pick **Language** (`Hinglish`, `Hindi`, `English`, or `Auto Detect`) and **Model** (`medium` default).
-3. Choose a **Template** (or `Plain Text (No Style)`), pick a **Font**, and optionally adjust `Size`, `Pos Y`, `Wds/Line`.
-4. Click **GENERATE CAPTIONS** — caption text layers appear directly above your selected layer.
-5. Want a different look? Change Template/Font and click **Re-style** (uses Fast Cache, no re-transcription).
+1. Open your project and select a Composition (or select multiple cut pre-comp layers in your Timeline), then click **Sync** in the panel.
+2. Pick **Language** (`Hinglish`, `Hindi`, `English`, or `Auto Detect`) and **Model** (`medium` default) — defaults can be saved in **Settings**.
+3. Choose a **Template** (or `Plain Text (No Style)`), and optionally adjust `Anim`, `Nudge`, `Size`, `Pos Y` / `Safe` / `Guide`, or `Wds`.
+4. Click **GENERATE CAPTIONS** — caption text layers (with optional `ACAP_CTRL` controller null) appear directly above your target. Use **Cancel** anytime to stop a running job.
+5. Need to fix a word on a specific layer? Select that Text Layer in Timeline -> **Edit** tab -> **Load** -> edit text -> **Apply & Regenerate**. Want a different style? Tweak options and click **Re-style** to update existing `ACAP_*` layers in place.
 
 ---
 
@@ -66,7 +67,8 @@ In After Effects:
 
 | File | Purpose |
 |---|---|
-| `ae-scripts/ScriptUI Panels/AutoCaption_Panel.jsx` | Self-contained AE 2024+ ScriptUI panel (v4.0) |
+| `ae-scripts/ScriptUI Panels/AutoCaption_Panel.jsx` | Self-contained AE 2024+ ScriptUI panel (v4.2.5) |
 | `tools/transcribe.py` | Local CUDA Whisper transcription + Hinglish converter |
+| `tools/hinglish_dict.json` | Editable Hinglish pronunciation replacements & Whisper prompt |
 | `tools/install_panel.bat` | One-click Administrator installer for AE 2024 |
 | `tools/requirements.txt` | Python + CUDA 12 dependencies |
