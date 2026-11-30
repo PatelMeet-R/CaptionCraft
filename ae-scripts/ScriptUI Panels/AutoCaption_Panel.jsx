@@ -1,11 +1,11 @@
 ﻿// =============================================================================
-//  AutoCaption_Panel.jsx  v4.2.5  (3-Screen UI: Captions | Edit Text | Settings)
+//  AutoCaption_Panel.jsx  v4.2.6  (3-Screen UI: Captions | Edit Text | Settings)
 //  Dockable ScriptUI Panel for After Effects 2024+
 // =============================================================================
 
 (function AutoCaptionPanel(thisObj) {
 
-var VERSION       = "4.2.5";
+var VERSION       = "4.2.6";
 var PYTHON_EXE    = "C:\\Users\\Asus\\AppData\\Local\\Programs\\Python\\Python311\\python.exe";
 var TRANSCRIBE_PY = "d:\\caption project\\tools\\transcribe.py";
 var DICT_JSON     = "d:\\caption project\\tools\\hinglish_dict.json";
@@ -204,22 +204,64 @@ var STYLE_KEYS = [
     "Karaoke Highlight",
     "Clean White Pop",
     "Bold Yellow Cut",
+    "Hormozi Punch (1-Word)",
+    "MrBeast Slam (1-Word)",
+    "Podcast Typewriter",
+    "Cinematic Fade",
+    "Kinetic Slide Up",
+    "Neon Cyan Pop",
+    "Sunset Wave",
+    "Documentary Lower-Third",
+    "Active Scale Spotlight",
     "Minimal Subtitle",
     "Plain Text (No Style)"
 ];
 
 var WORD_DISPLAY_MODES = [
-    { label: "Reveal Word-by-Word",    id: "word_reveal" },
-    { label: "Karaoke Word Highlight", id: "karaoke"     },
-    { label: "Single Word (1 Word)",   id: "single_word" },
-    { label: "Show Whole Line",        id: "full_line"   }
+    { label: "Reveal Word-by-Word",      id: "word_reveal"  },
+    { label: "Karaoke Word Highlight",   id: "karaoke"      },
+    { label: "Single Word (1 Word)",     id: "single_word"  },
+    { label: "Show Whole Line",          id: "full_line"    },
+    { label: "Active Word Spotlight",    id: "active_scale" },
+    { label: "Typewriter Reveal",        id: "typewriter"   },
+    { label: "Progressive Color Fill",   id: "prog_color"   },
+    { label: "Phrase Fade Sequence",     id: "wave_word"    }
 ];
 
-var ANIM_STYLES = [
-    { label: "Steady (No Motion)", id: "steady"    },
-    { label: "Scale Overshoot",    id: "overshoot" },
-    { label: "Slide Up + Fade",    id: "slide_up"  }
-];
+var ANIM_DEFS = {
+    steady:           { label: "Steady (No Motion)",       fade: false },
+    overshoot:        { label: "Scale Overshoot",          fade: false, scale: [[120,120],[95,95],[100,100]], scaleT: [0, 0.65, 1], usePopS: true },
+    slide_up:         { label: "Slide Up + Fade",          fade: true,  pos: [[0,24],[0,0]], posT: [0, 1] },
+    slide_down:       { label: "Slide Down + Fade",        fade: true,  pos: [[0,-24],[0,0]], posT: [0, 1] },
+    slide_left:       { label: "Slide Left + Fade",        fade: true,  pos: [[36,0],[0,0]], posT: [0, 1] },
+    slide_right:      { label: "Slide Right + Fade",       fade: true,  pos: [[-36,0],[0,0]], posT: [0, 1] },
+    fade_in:          { label: "Smooth Fade In",           fade: true  },
+    zoom_in:          { label: "Zoom In (0 -> 100%)",      fade: true,  scale: [[10,10],[100,100]], scaleT: [0, 1] },
+    zoom_punch:       { label: "Zoom Punch (135 -> 100%)", fade: true,  scale: [[135,135],[100,100]], scaleT: [0, 1], usePopS: true },
+    bounce_pop:       { label: "Elastic Bounce Pop",       fade: false, scale: [[30,30],[118,118],[94,94],[100,100]], scaleT: [0, 0.45, 0.78, 1] },
+    drop_slam:        { label: "Drop Slam (Heavy)",        fade: true,  pos: [[0,-42],[0,4],[0,0]], posT: [0, 0.7, 1], scale: [[140,140],[96,96],[100,100]], scaleT: [0, 0.7, 1] },
+    squash_stretch:   { label: "Squash & Stretch",         fade: false, scale: [[145,65],[85,118],[100,100]], scaleT: [0, 0.55, 1] },
+    stretch_x:        { label: "Horizontal Stretch Pop",   fade: false, scale: [[160,80],[96,104],[100,100]], scaleT: [0, 0.6, 1] },
+    stretch_y:        { label: "Vertical Stretch Pop",     fade: false, scale: [[75,155],[104,95],[100,100]], scaleT: [0, 0.6, 1] },
+    pop_rotate:       { label: "Pop + Tilt Snap",          fade: true,  scale: [[125,125],[100,100]], scaleT: [0, 1], rot: [-12, 0], rotT: [0, 1] },
+    swing_in:         { label: "Swing Rotation In",        fade: true,  rot: [18, -5, 0], rotT: [0, 0.65, 1] },
+    whip_skew:        { label: "Whip Skew Snap",           fade: true,  skew: [28, -6, 0], skewT: [0, 0.65, 1], pos: [[-30,0],[0,0]], posT: [0, 1] },
+    tracking_expand:  { label: "Tracking Expand In",       fade: true,  track: [45, 0], trackT: [0, 1] },
+    tracking_squeeze: { label: "Tracking Squeeze Snap",    fade: true,  track: [-18, 4, 0], trackT: [0, 0.65, 1] },
+    wave_hop:         { label: "Wave Hop Up",              fade: true,  pos: [[0,18],[0,-10],[0,0]], posT: [0, 0.55, 1] },
+    rise_scale:       { label: "Rise + Scale In",          fade: true,  pos: [[0,26],[0,0]], posT: [0, 1], scale: [[75,75],[100,100]], scaleT: [0, 1] },
+    tilt_slide:       { label: "Tilt Slide Up",            fade: true,  pos: [[0,22],[0,0]], posT: [0, 1], rot: [8, 0], rotT: [0, 1] }
+};
+
+var ANIM_STYLES = (function () {
+    var list = [];
+    for (var k in ANIM_DEFS) {
+        if (Object.prototype.hasOwnProperty.call(ANIM_DEFS, k)) {
+            list.push({ label: ANIM_DEFS[k].label, id: k });
+        }
+    }
+    return list;
+}());
 
 var MODEL_NAMES = ["tiny", "base", "small", "medium", "large-v3"];
 
@@ -251,6 +293,69 @@ var STYLES = {
         wordMode: "full_line", animStyle: "steady", multiColor: false, lineAlt: true, popF: 0, popS: 100,
         caps: true, shadow: true,
         baseColor: [1, 0.88, 0], hiColor: [1, 1, 1], plain: false
+    },
+    "Hormozi Punch (1-Word)": {
+        fontCandidates: ["Montserrat-Black", "Montserrat-ExtraBold", "Anton-Regular", "Impact"],
+        size: 108, posY: 0.76, wpl: 1, maxChars: 16, pause: 0.35,
+        wordMode: "single_word", animStyle: "bounce_pop", multiColor: false, lineAlt: true, popF: 4, popS: 120,
+        caps: true, shadow: true,
+        baseColor: [1, 0.84, 0], hiColor: [1, 1, 1], plain: false
+    },
+    "MrBeast Slam (1-Word)": {
+        fontCandidates: ["Impact", "Anton-Regular", "Montserrat-ExtraBold", "Arial-BoldMT"],
+        size: 112, posY: 0.75, wpl: 1, maxChars: 16, pause: 0.35,
+        wordMode: "single_word", animStyle: "drop_slam", multiColor: true, popF: 4, popS: 135,
+        caps: true, shadow: true,
+        baseColor: [1, 1, 1], hiColor: [1, 0.84, 0], plain: false
+    },
+    "Podcast Typewriter": {
+        fontCandidates: ["Roboto-Bold", "Poppins-SemiBold", "Arial-BoldMT"],
+        size: 74, posY: 0.80, wpl: 6, maxChars: 34, pause: 0.45,
+        wordMode: "typewriter", animStyle: "steady", multiColor: false, popF: 0, popS: 100,
+        caps: false, shadow: true,
+        baseColor: [1, 0.97, 0.86], hiColor: [1, 0.84, 0], plain: false
+    },
+    "Cinematic Fade": {
+        fontCandidates: ["Helvetica-Bold", "Arial-BoldMT", "SegoeUI-Semibold"],
+        size: 68, posY: 0.84, wpl: 6, maxChars: 38, pause: 0.5,
+        wordMode: "full_line", animStyle: "fade_in", multiColor: false, popF: 6, popS: 100,
+        caps: false, shadow: true,
+        baseColor: [0.96, 0.96, 0.96], hiColor: [1, 1, 1], plain: false
+    },
+    "Kinetic Slide Up": {
+        fontCandidates: ["Montserrat-ExtraBold", "Poppins-Bold", "Arial-BoldMT"],
+        size: 86, posY: 0.78, wpl: 4, maxChars: 24, pause: 0.4,
+        wordMode: "word_reveal", animStyle: "slide_up", multiColor: false, popF: 4, popS: 100,
+        caps: true, shadow: true,
+        baseColor: [1, 1, 1], hiColor: [0, 1, 1], plain: false
+    },
+    "Neon Cyan Pop": {
+        fontCandidates: ["BebasNeue-Regular", "Anton-Regular", "Impact", "Arial-BoldMT"],
+        size: 88, posY: 0.78, wpl: 4, maxChars: 24, pause: 0.4,
+        wordMode: "word_reveal", animStyle: "zoom_in", multiColor: false, popF: 4, popS: 120,
+        caps: true, shadow: true,
+        baseColor: [0.0, 1.0, 1.0], hiColor: [1, 1, 1], plain: false
+    },
+    "Sunset Wave": {
+        fontCandidates: ["Poppins-Bold", "Montserrat-Bold", "Arial-BoldMT"],
+        size: 86, posY: 0.78, wpl: 4, maxChars: 26, pause: 0.4,
+        wordMode: "wave_word", animStyle: "wave_hop", multiColor: true, popF: 5, popS: 100,
+        caps: true, shadow: true,
+        baseColor: [1, 0.55, 0], hiColor: [1, 0.84, 0], plain: false
+    },
+    "Documentary Lower-Third": {
+        fontCandidates: ["Roboto-Medium", "Arial-BoldMT", "SegoeUI-Semibold"],
+        size: 62, posY: 0.86, wpl: 7, maxChars: 42, pause: 0.5,
+        wordMode: "full_line", animStyle: "slide_left", multiColor: false, popF: 5, popS: 100,
+        caps: false, shadow: true,
+        baseColor: [0.95, 0.95, 0.95], hiColor: [1, 0.84, 0], plain: false
+    },
+    "Active Scale Spotlight": {
+        fontCandidates: ["Montserrat-ExtraBold", "Poppins-Bold", "Arial-BoldMT"],
+        size: 88, posY: 0.78, wpl: 5, maxChars: 28, pause: 0.4,
+        wordMode: "active_scale", animStyle: "overshoot", multiColor: false, popF: 3, popS: 122,
+        caps: true, shadow: true,
+        baseColor: [1, 1, 1], hiColor: [1, 0.84, 0], plain: false
     },
     "Minimal Subtitle": {
         fontCandidates: ["Arial-BoldMT", "Roboto-Bold", "Helvetica-Bold", "SegoeUI-Semibold"],
@@ -995,17 +1100,75 @@ function addKaraokeAnimator(anims, lineWords, ranges, wordOpts) {
     }
 }
 
-function addWordRevealAnimators(anims, lineWords, ranges, wordOpts, layerInPoint, fps) {
+function setKeyframesArr(prop, times, vals, easeAll) {
+    for (var i = 0; i < times.length; i++) {
+        prop.setValueAtTime(times[i], vals[i]);
+    }
+    if (easeAll) {
+        for (var j = 1; j <= prop.numKeys; j++) { setEasyEase(prop, j); }
+    }
+}
+
+function buildScaledTimes(t0, dur, fractions) {
+    var out = [];
+    for (var i = 0; i < fractions.length; i++) {
+        out.push(t0 + dur * fractions[i]);
+    }
+    return out;
+}
+
+function applyMotionSpecToProps(props, animId, t0, dur, popS, resScale) {
+    var def = ANIM_DEFS[animId] || ANIM_DEFS.steady;
+    var s = resScale || 1;
+
+    if (def.scale) {
+        var scProp = props.addProperty("ADBE Text Scale 3D");
+        var scVals = [];
+        for (var si = 0; si < def.scale.length; si++) {
+            var sv = def.scale[si];
+            if (si === 0 && def.usePopS && popS && popS !== 100) {
+                scVals.push([popS, popS, 100]);
+            } else {
+                scVals.push([sv[0], sv[1], 100]);
+            }
+        }
+        setKeyframesArr(scProp, buildScaledTimes(t0, dur, def.scaleT), scVals, true);
+    }
+    if (def.pos) {
+        var posProp = props.addProperty("ADBE Text Position 3D");
+        var pVals = [];
+        for (var pi = 0; pi < def.pos.length; pi++) {
+            pVals.push([Math.round(def.pos[pi][0] * s), Math.round(def.pos[pi][1] * s), 0]);
+        }
+        setKeyframesArr(posProp, buildScaledTimes(t0, dur, def.posT), pVals, true);
+    }
+    if (def.rot) {
+        var rotProp = props.addProperty("ADBE Text Rotation");
+        setKeyframesArr(rotProp, buildScaledTimes(t0, dur, def.rotT), def.rot, true);
+    }
+    if (def.skew) {
+        var skProp = props.addProperty("ADBE Text Skew");
+        setKeyframesArr(skProp, buildScaledTimes(t0, dur, def.skewT), def.skew, true);
+    }
+    if (def.track) {
+        var trProp = props.addProperty("ADBE Text Tracking Amount");
+        setKeyframesArr(trProp, buildScaledTimes(t0, dur, def.trackT), def.track, true);
+    }
+    return Boolean(def.fade);
+}
+
+function addWordRevealAnimators(anims, lineWords, ranges, wordOpts, layerInPoint, fps, forceAllFade) {
     var animStyle = wordOpts.animStyle || "steady";
+    var def = ANIM_DEFS[animStyle] || ANIM_DEFS.steady;
     var animDur = Math.max(2, wordOpts.popF || 4) / fps;
     var popScale = (wordOpts.popS && wordOpts.popS !== 100) ? wordOpts.popS : 120;
-    var slideY = Math.max(8, Math.round(24 * (wordOpts.resScale || 1)));
+    var hasFade = Boolean(def.fade || forceAllFade);
 
     for (var wi = 0; wi < lineWords.length; wi++) {
         var w = lineWords[wi];
         var rg = ranges[wi];
         var needsMotion = (animStyle !== "steady");
-        var needsReveal = (wi > 0) || (animStyle === "slide_up");
+        var needsReveal = (wi > 0) || hasFade;
 
         if (needsMotion || needsReveal) {
             var ma = anims.addProperty("ADBE Text Animator");
@@ -1013,40 +1176,90 @@ function addWordRevealAnimators(anims, lineWords, ranges, wordOpts, layerInPoint
             addIndexSelector(ma, rg.c0, rg.c1);
             var maProps = ma.property("ADBE Text Animator Properties");
 
-            if (wi > 0 || animStyle === "slide_up") {
+            if (wi > 0 || hasFade) {
                 var opProp = maProps.addProperty("ADBE Text Opacity");
-                if (wi > 0) {
+                if (wi > 0 && !hasFade) {
                     var tHide = Math.max(layerInPoint, w.start - (1 / fps));
                     if (tHide >= w.start) { tHide = w.start - 0.005; }
                     opProp.setValueAtTime(tHide, 0);
-                    if (animStyle === "slide_up") {
-                        opProp.setValueAtTime(w.start + animDur, 100);
-                    } else {
-                        opProp.setValueAtTime(w.start, 100);
-                        try { opProp.setInterpolationTypeAtKey(1, KeyframeInterpolationType.HOLD); } catch (e) {}
-                    }
+                    opProp.setValueAtTime(w.start, 100);
+                    try { opProp.setInterpolationTypeAtKey(1, KeyframeInterpolationType.HOLD); } catch (e) {}
                 } else {
-                    opProp.setValueAtTime(w.start, 0);
-                    opProp.setValueAtTime(w.start + animDur, 100);
+                    var tStart = (wi > 0) ? Math.max(layerInPoint, w.start) : w.start;
+                    if (wi > 0) {
+                        var tPre = Math.max(layerInPoint, tStart - (1 / fps));
+                        if (tPre < tStart) { opProp.setValueAtTime(tPre, 0); }
+                    }
+                    opProp.setValueAtTime(tStart, 0);
+                    opProp.setValueAtTime(tStart + animDur, 100);
                 }
             }
-
-            if (animStyle === "overshoot") {
-                var scProp = maProps.addProperty("ADBE Text Scale 3D");
-                scProp.setValueAtTime(w.start, [popScale, popScale, 100]);
-                scProp.setValueAtTime(w.start + animDur * 0.65, [95, 95, 100]);
-                scProp.setValueAtTime(w.start + animDur, [100, 100, 100]);
-                setEasyEase(scProp, 1);
-                setEasyEase(scProp, 2);
-                setEasyEase(scProp, 3);
-            } else if (animStyle === "slide_up") {
-                var posProp = maProps.addProperty("ADBE Text Position 3D");
-                posProp.setValueAtTime(w.start, [0, slideY, 0]);
-                posProp.setValueAtTime(w.start + animDur, [0, 0, 0]);
-                setEasyEase(posProp, 1);
-                setEasyEase(posProp, 2);
+            if (needsMotion) {
+                applyMotionSpecToProps(maProps, animStyle, w.start, animDur, popScale, wordOpts.resScale || 1);
             }
         }
+    }
+}
+
+function addActiveScaleAnimator(anims, lineWords, ranges, wordOpts) {
+    var aa = anims.addProperty("ADBE Text Animator");
+    aa.name = "ActiveWordSpotlight";
+    var aSel = addIndexSelector(aa, ranges[0].c0, ranges[0].c1);
+    var aStart = aSel.property("ADBE Text Index Start");
+    var aEnd   = aSel.property("ADBE Text Index End");
+    var popS   = (wordOpts.popS && wordOpts.popS !== 100) ? wordOpts.popS : 120;
+    aa.property("ADBE Text Animator Properties").addProperty("ADBE Text Scale 3D").setValue([popS, popS, 100]);
+
+    for (var wi = 0; wi < lineWords.length; wi++) {
+        var rg = ranges[wi];
+        aStart.setValueAtTime(lineWords[wi].start, rg.c0);
+        aEnd.setValueAtTime(lineWords[wi].start, rg.c1);
+        try {
+            aStart.setInterpolationTypeAtKey(aStart.numKeys, KeyframeInterpolationType.HOLD);
+            aEnd.setInterpolationTypeAtKey(aEnd.numKeys, KeyframeInterpolationType.HOLD);
+        } catch (e) {}
+    }
+}
+
+function addTypewriterAnimator(anims, lineWords, ranges) {
+    var tw = anims.addProperty("ADBE Text Animator");
+    tw.name = "TypewriterReveal";
+    var totalChars = ranges[ranges.length - 1].c1;
+    var twSel = addIndexSelector(tw, 0, totalChars);
+    var twStart = twSel.property("ADBE Text Index Start");
+    twSel.property("ADBE Text Index End").setValue(totalChars);
+    tw.property("ADBE Text Animator Properties").addProperty("ADBE Text Opacity").setValue(0);
+
+    for (var wi = 0; wi < lineWords.length; wi++) {
+        var w = lineWords[wi];
+        var rg = ranges[wi];
+        var len = Math.max(1, rg.c1 - rg.c0);
+        var wDur = Math.max(0.05, w.end - w.start);
+        for (var ci = 0; ci < len; ci++) {
+            var tChar = w.start + (wDur * ci) / len;
+            twStart.setValueAtTime(tChar, rg.c0 + ci + 1);
+            try { twStart.setInterpolationTypeAtKey(twStart.numKeys, KeyframeInterpolationType.HOLD); } catch (e) {}
+        }
+    }
+}
+
+function addProgressiveColorAnimators(anims, lineWords, ranges, wordOpts, layerInPoint, fps) {
+    for (var wi = 0; wi < lineWords.length; wi++) {
+        var w = lineWords[wi];
+        var rg = ranges[wi];
+        var pa = anims.addProperty("ADBE Text Animator");
+        pa.name = "ProgClr_" + wi;
+        addIndexSelector(pa, rg.c0, rg.c1);
+        var props = pa.property("ADBE Text Animator Properties");
+        var targetCol = wordOpts.multiColor ? w.color_rgb : wordOpts.hiColor;
+        props.addProperty("ADBE Text Fill Color").setValue(targetCol);
+        var opP = props.addProperty("ADBE Text Opacity");
+        var tPre = Math.max(layerInPoint, w.start - (1 / fps));
+        if (tPre < w.start) {
+            opP.setValueAtTime(tPre, 0);
+            try { opP.setInterpolationTypeAtKey(1, KeyframeInterpolationType.HOLD); } catch (e) {}
+        }
+        opP.setValueAtTime(w.start, 100);
     }
 }
 
@@ -1060,21 +1273,12 @@ function addFullLineMotionAnimator(layer, wordOpts, fps) {
     ma.property("ADBE Text Selectors").addProperty("ADBE Text Selector");
     var props = ma.property("ADBE Text Animator Properties");
     var t0 = layer.inPoint;
-    var slideY = Math.max(8, Math.round(24 * (wordOpts.resScale || 1)));
-    if (animStyle === "slide_up") {
-        var posP = props.addProperty("ADBE Text Position 3D");
-        posP.setValueAtTime(t0, [0, slideY, 0]);
-        posP.setValueAtTime(t0 + animDur, [0, 0, 0]);
-        setEasyEase(posP, 1); setEasyEase(posP, 2);
+    var popScale = (wordOpts.popS && wordOpts.popS !== 100) ? wordOpts.popS : 120;
+    var hasFade = applyMotionSpecToProps(props, animStyle, t0, animDur, popScale, wordOpts.resScale || 1);
+    if (hasFade) {
         var opP = props.addProperty("ADBE Text Opacity");
-        opP.setValueAtTime(t0, 0); opP.setValueAtTime(t0 + animDur, 100);
-    } else if (animStyle === "overshoot") {
-        setWordAnchorGrouping(layer);
-        var popS = (wordOpts.popS && wordOpts.popS !== 100) ? wordOpts.popS : 120;
-        var sP = props.addProperty("ADBE Text Scale 3D");
-        sP.setValueAtTime(t0, [popS, popS, 100]);
-        sP.setValueAtTime(t0 + animDur * 0.65, [95, 95, 100]);
-        sP.setValueAtTime(t0 + animDur, [100, 100, 100]);
+        opP.setValueAtTime(t0, 0);
+        opP.setValueAtTime(t0 + animDur, 100);
     }
 }
 
@@ -1095,11 +1299,25 @@ function applyWordAnimators(layer, lineWords, ranges, wordOpts, fps, resScale) {
         addKaraokeAnimator(anims, lineWords, ranges, opts);
         return;
     }
+    if (opts.mode === "active_scale") {
+        if (opts.multiColor && lineWords.length > 1) { addWordColorAnimators(anims, lineWords, ranges); }
+        addActiveScaleAnimator(anims, lineWords, ranges, opts);
+        return;
+    }
+    if (opts.mode === "typewriter") {
+        if (opts.multiColor && lineWords.length > 1) { addWordColorAnimators(anims, lineWords, ranges); }
+        addTypewriterAnimator(anims, lineWords, ranges);
+        return;
+    }
+    if (opts.mode === "prog_color") {
+        addProgressiveColorAnimators(anims, lineWords, ranges, opts, layer.inPoint, fps);
+        return;
+    }
     if (opts.multiColor && lineWords.length > 1) {
         addWordColorAnimators(anims, lineWords, ranges);
     }
-    if (opts.mode === "word_reveal") {
-        addWordRevealAnimators(anims, lineWords, ranges, opts, layer.inPoint, fps);
+    if (opts.mode === "word_reveal" || opts.mode === "wave_word") {
+        addWordRevealAnimators(anims, lineWords, ranges, opts, layer.inPoint, fps, opts.mode === "wave_word");
     } else if (opts.mode === "full_line") {
         addFullLineMotionAnimator(layer, opts, fps);
     }
@@ -1226,29 +1444,40 @@ function applyStylingToCaptionLayer(comp, layer, ld, style, idx, updatePosition)
     var metrics = computeResMetrics(comp, style, layout.rowCount);
     var fontEntry = style.resolveFontForText ? style.resolveFontForText(layout.text) : style.fontEntry;
 
-    if (updatePosition) {
-        try {
-            var tf = layer.property("ADBE Transform Group");
-            if (layer.parent && layer.parent.name === "ACAP_CTRL") {
-                tf.property("ADBE Position").setValue([0, 0]);
-            } else {
-                tf.property("ADBE Position").setValue([comp.width * 0.5, metrics.yPx]);
-            }
-        } catch (e) {}
-    }
+    var basePos = (layer.parent && layer.parent.name === "ACAP_CTRL") ? [0, 0] : [comp.width * 0.5, metrics.yPx];
+    var tf = layer.property("ADBE Transform Group");
+    clearPropKeyframes(tf.property("ADBE Position"), updatePosition ? basePos : undefined);
+    clearPropKeyframes(tf.property("ADBE Scale"), [100, 100]);
+    clearPropKeyframes(tf.property("ADBE Rotation"), 0);
+    clearPropKeyframes(tf.property("ADBE Opacity"), 100);
 
-    // Clear old scale keys on single_word & re-apply if overshoot
-    var tf2 = layer.property("ADBE Transform Group");
-    clearPropKeyframes(tf2.property("ADBE Scale"), [100, 100]);
-    if (!style.plain && style.word.mode === "single_word" && style.word.animStyle === "overshoot") {
+    if (!style.plain && style.word.mode === "single_word" && style.word.animStyle !== "steady") {
         try {
+            var defSingle = ANIM_DEFS[style.word.animStyle] || ANIM_DEFS.steady;
             var popS = (style.word.popS && style.word.popS !== 100) ? style.word.popS : 120;
             var dur = Math.max(3, style.word.popF || 4) / fps;
-            var lScale = tf2.property("ADBE Scale");
-            lScale.setValueAtTime(layer.inPoint, [popS, popS]);
-            lScale.setValueAtTime(layer.inPoint + dur * 0.65, [95, 95]);
-            lScale.setValueAtTime(layer.inPoint + dur, [100, 100]);
-            setEasyEase(lScale, 1); setEasyEase(lScale, 2); setEasyEase(lScale, 3);
+            var curPos = tf.property("ADBE Position").value;
+            if (defSingle.scale) {
+                var sc2 = [];
+                for (var s2 = 0; s2 < defSingle.scale.length; s2++) {
+                    var v2 = defSingle.scale[s2];
+                    sc2.push((s2 === 0 && defSingle.usePopS) ? [popS, popS] : [v2[0], v2[1]]);
+                }
+                setKeyframesArr(tf.property("ADBE Scale"), buildScaledTimes(layer.inPoint, dur, defSingle.scaleT), sc2, true);
+            }
+            if (defSingle.pos) {
+                var p2 = [];
+                for (var pi2 = 0; pi2 < defSingle.pos.length; pi2++) {
+                    p2.push([curPos[0] + defSingle.pos[pi2][0] * metrics.resScale, curPos[1] + defSingle.pos[pi2][1] * metrics.resScale]);
+                }
+                setKeyframesArr(tf.property("ADBE Position"), buildScaledTimes(layer.inPoint, dur, defSingle.posT), p2, true);
+            }
+            if (defSingle.rot) {
+                setKeyframesArr(tf.property("ADBE Rotation"), buildScaledTimes(layer.inPoint, dur, defSingle.rotT), defSingle.rot, true);
+            }
+            if (defSingle.fade) {
+                setKeyframesArr(tf.property("ADBE Opacity"), [layer.inPoint, layer.inPoint + dur], [0, 100], false);
+            }
         } catch (e) {}
     }
 

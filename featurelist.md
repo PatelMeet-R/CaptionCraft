@@ -1,11 +1,11 @@
 # AutoCaption — Feature Roadmap (`featurelist.md`)
 
-> **Current Version:** **v4.2.5** ([`AutoCaption_Panel.jsx`](ae-scripts/ScriptUI%20Panels/AutoCaption_Panel.jsx) + [`transcribe.py`](tools/transcribe.py) + [`hinglish_dict.json`](tools/hinglish_dict.json))  
+> **Current Version:** **v4.2.6** ([`AutoCaption_Panel.jsx`](ae-scripts/ScriptUI%20Panels/AutoCaption_Panel.jsx) + [`transcribe.py`](tools/transcribe.py) + [`hinglish_dict.json`](tools/hinglish_dict.json))  
 > **UI:** 3-Screen ScriptUI Panel (`Captions` | `Edit` | `Settings`)
 
 ---
 
-## ✅ Implemented Baseline (v4.2.1 – v4.2.5)
+## ✅ Implemented Baseline (v4.2.1 – v4.2.6)
 
 ### Core Workflow & Targets
 - Comp & Timeline Layer auto-sync (`Sync`) with placement directly **above** target layers
@@ -24,9 +24,10 @@
 ### Styling, Layout & In-Place Editing (`v4.2.4` – `v4.2.5`)
 - Languages: **Hinglish (Roman Hindi)**, **Hindi (Devanagari)**, **English**, **Auto Detect**
 - **Devanagari Font Check**: Separate **Hindi Font** setting in Settings + Devanagari glyph check & automatic font switch for Hindi
-- Templates: `Shivam Style (Multi-Color)`, `Karaoke Highlight`, `Clean White Pop`, `Bold Yellow Cut`, `Minimal Subtitle`, `Plain Text (No Style)`
-- **Words Options**: `Mode` (`Reveal Word-by-Word`, `Karaoke Word Highlight`, `Single Word`, `Show Whole Line`), `Anim` (`Steady (No Motion)`, `Scale Overshoot`, `Slide Up + Fade`), `Pop %`, `Multi-Clr`, `CAPS`
-- **Lines Options**: `Wds`, `Chars`, `Size`, `Nudge` (per-run ms offset), `Pos Y` + `Safe` (`0.78` snap) + non-rendering `Guide` (`ACAP_SAFE_GUIDE` Reels/Shorts overlay toggle), `Shadow`, `Cache`
+- **15 Style Templates**: `Shivam Style (Multi-Color)`, `Karaoke Highlight`, `Clean White Pop`, `Bold Yellow Cut`, `Hormozi Punch (1-Word)`, `MrBeast Slam (1-Word)`, `Podcast Typewriter`, `Cinematic Fade`, `Kinetic Slide Up`, `Neon Cyan Pop`, `Sunset Wave`, `Documentary Lower-Third`, `Active Scale Spotlight`, `Minimal Subtitle`, `Plain Text (No Style)`
+- **8 Display Modes**: `Reveal Word-by-Word`, `Karaoke Word Highlight`, `Single Word (1 Word)`, `Show Whole Line`, `Active Word Spotlight`, `Typewriter Reveal`, `Progressive Color Fill`, `Phrase Fade Sequence`
+- **22 Text Animations**: `Steady`, `Scale Overshoot`, `Slide Up/Down/Left/Right + Fade`, `Smooth Fade In`, `Zoom In`, `Zoom Punch`, `Elastic Bounce Pop`, `Drop Slam`, `Squash & Stretch`, `Horizontal/Vertical Stretch Pop`, `Pop + Tilt Snap`, `Swing Rotation In`, `Whip Skew Snap`, `Tracking Expand/Squeeze`, `Wave Hop Up`, `Rise + Scale In`, `Tilt Slide Up`
+- **Words & Lines Options**: `Mode`, `Anim`, `Pop %`, `Multi-Clr`, `CAPS`, `Wds`, `Chars`, `Size`, `Nudge` (per-run ms offset), `Pos Y` + `Safe` (`0.78` snap) + non-rendering `Guide` (`ACAP_SAFE_GUIDE` Reels/Shorts overlay toggle), `Shadow`, `Cache`
 - **Multi-Line Stacking (`Lines: 1..3`)**: Stack 1–3 visual rows per caption layer (`\r`) with AE character-accurate animators
 - **In-Place Re-style**: `ACAP_META` layer tagging lets **Re-style** update existing `ACAP_*` layers in place (template, size, colors, stroke, shadow, Pos Y, offset/nudge) without deleting/recreating
 - **Resolution-Aware Scaling**: Scales font size, stroke, drop shadow, slide offset, and `Pos Y` by `comp.height` (`1920` reference) across `1080x1920`, `1080x1080`, `16:9`, and `4K`
