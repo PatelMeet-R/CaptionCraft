@@ -1,11 +1,11 @@
 ﻿// =============================================================================
-//  AutoCaption_Panel.jsx  v4.2.6  (3-Screen UI: Captions | Edit Text | Settings)
+//  AutoCaption_Panel.jsx  v4.2.7  (3-Screen UI: Captions | Edit Text | Settings)
 //  Dockable ScriptUI Panel for After Effects 2024+
 // =============================================================================
 
 (function AutoCaptionPanel(thisObj) {
 
-var VERSION       = "4.2.6";
+var VERSION       = "4.2.7";
 var PYTHON_EXE    = "C:\\Users\\Asus\\AppData\\Local\\Programs\\Python\\Python311\\python.exe";
 var TRANSCRIBE_PY = "d:\\caption project\\tools\\transcribe.py";
 var DICT_JSON     = "d:\\caption project\\tools\\hinglish_dict.json";
@@ -235,7 +235,7 @@ var ANIM_DEFS = {
     slide_down:       { label: "Slide Down + Fade",        fade: true,  pos: [[0,-24],[0,0]], posT: [0, 1] },
     slide_left:       { label: "Slide Left + Fade",        fade: true,  pos: [[36,0],[0,0]], posT: [0, 1] },
     slide_right:      { label: "Slide Right + Fade",       fade: true,  pos: [[-36,0],[0,0]], posT: [0, 1] },
-    fade_in:          { label: "Smooth Fade In",           fade: true  },
+    fade_in:          { label: "Smooth Fade In",           fade: true,  fadeF: 20 },
     zoom_in:          { label: "Zoom In (0 -> 100%)",      fade: true,  scale: [[10,10],[100,100]], scaleT: [0, 1] },
     zoom_punch:       { label: "Zoom Punch (135 -> 100%)", fade: true,  scale: [[135,135],[100,100]], scaleT: [0, 1], usePopS: true },
     bounce_pop:       { label: "Elastic Bounce Pop",       fade: false, scale: [[30,30],[118,118],[94,94],[100,100]], scaleT: [0, 0.45, 0.78, 1] },
@@ -268,105 +268,105 @@ var MODEL_NAMES = ["tiny", "base", "small", "medium", "large-v3"];
 var STYLES = {
     "Shivam Style (Multi-Color)": {
         fontCandidates: ["Montserrat-ExtraBold", "Anton-Regular", "Impact", "Arial-BoldMT"],
-        size: 85, posY: 0.78, wpl: 4, maxChars: 24, pause: 0.4,
+        wpl: 4, maxChars: 24, pause: 0.4,
         wordMode: "word_reveal", animStyle: "steady", multiColor: true, popF: 0, popS: 100,
         caps: true, shadow: true,
         baseColor: [1, 1, 1], hiColor: [1, 0.84, 0], plain: false
     },
     "Karaoke Highlight": {
         fontCandidates: ["Montserrat-ExtraBold", "Poppins-Bold", "Arial-BoldMT", "Impact"],
-        size: 90, posY: 0.78, wpl: 5, maxChars: 28, pause: 0.4,
+        wpl: 5, maxChars: 28, pause: 0.4,
         wordMode: "karaoke", animStyle: "overshoot", multiColor: false, popF: 3, popS: 112,
         caps: true, shadow: true,
         baseColor: [1, 1, 1], hiColor: [1, 0.84, 0], plain: false
     },
     "Clean White Pop": {
         fontCandidates: ["Montserrat-Bold", "Roboto-Bold", "Arial-BoldMT", "Impact"],
-        size: 90, posY: 0.78, wpl: 5, maxChars: 28, pause: 0.4,
+        wpl: 5, maxChars: 28, pause: 0.4,
         wordMode: "word_reveal", animStyle: "overshoot", multiColor: false, popF: 3, popS: 118,
         caps: true, shadow: true,
         baseColor: [1, 1, 1], hiColor: [1, 1, 1], plain: false
     },
     "Bold Yellow Cut": {
         fontCandidates: ["Anton-Regular", "Impact", "BebasNeue-Regular", "Arial-BoldMT"],
-        size: 94, posY: 0.78, wpl: 5, maxChars: 28, pause: 0.45,
+        wpl: 5, maxChars: 28, pause: 0.45,
         wordMode: "full_line", animStyle: "steady", multiColor: false, lineAlt: true, popF: 0, popS: 100,
         caps: true, shadow: true,
         baseColor: [1, 0.88, 0], hiColor: [1, 1, 1], plain: false
     },
     "Hormozi Punch (1-Word)": {
         fontCandidates: ["Montserrat-Black", "Montserrat-ExtraBold", "Anton-Regular", "Impact"],
-        size: 108, posY: 0.76, wpl: 1, maxChars: 16, pause: 0.35,
+        wpl: 1, maxChars: 16, pause: 0.35,
         wordMode: "single_word", animStyle: "bounce_pop", multiColor: false, lineAlt: true, popF: 4, popS: 120,
         caps: true, shadow: true,
         baseColor: [1, 0.84, 0], hiColor: [1, 1, 1], plain: false
     },
     "MrBeast Slam (1-Word)": {
         fontCandidates: ["Impact", "Anton-Regular", "Montserrat-ExtraBold", "Arial-BoldMT"],
-        size: 112, posY: 0.75, wpl: 1, maxChars: 16, pause: 0.35,
+        wpl: 1, maxChars: 16, pause: 0.35,
         wordMode: "single_word", animStyle: "drop_slam", multiColor: true, popF: 4, popS: 135,
         caps: true, shadow: true,
         baseColor: [1, 1, 1], hiColor: [1, 0.84, 0], plain: false
     },
     "Podcast Typewriter": {
         fontCandidates: ["Roboto-Bold", "Poppins-SemiBold", "Arial-BoldMT"],
-        size: 74, posY: 0.80, wpl: 6, maxChars: 34, pause: 0.45,
+        wpl: 6, maxChars: 34, pause: 0.45,
         wordMode: "typewriter", animStyle: "steady", multiColor: false, popF: 0, popS: 100,
         caps: false, shadow: true,
         baseColor: [1, 0.97, 0.86], hiColor: [1, 0.84, 0], plain: false
     },
     "Cinematic Fade": {
         fontCandidates: ["Helvetica-Bold", "Arial-BoldMT", "SegoeUI-Semibold"],
-        size: 68, posY: 0.84, wpl: 6, maxChars: 38, pause: 0.5,
+        wpl: 6, maxChars: 38, pause: 0.5,
         wordMode: "full_line", animStyle: "fade_in", multiColor: false, popF: 6, popS: 100,
         caps: false, shadow: true,
         baseColor: [0.96, 0.96, 0.96], hiColor: [1, 1, 1], plain: false
     },
     "Kinetic Slide Up": {
         fontCandidates: ["Montserrat-ExtraBold", "Poppins-Bold", "Arial-BoldMT"],
-        size: 86, posY: 0.78, wpl: 4, maxChars: 24, pause: 0.4,
+        wpl: 4, maxChars: 24, pause: 0.4,
         wordMode: "word_reveal", animStyle: "slide_up", multiColor: false, popF: 4, popS: 100,
         caps: true, shadow: true,
         baseColor: [1, 1, 1], hiColor: [0, 1, 1], plain: false
     },
     "Neon Cyan Pop": {
         fontCandidates: ["BebasNeue-Regular", "Anton-Regular", "Impact", "Arial-BoldMT"],
-        size: 88, posY: 0.78, wpl: 4, maxChars: 24, pause: 0.4,
+        wpl: 4, maxChars: 24, pause: 0.4,
         wordMode: "word_reveal", animStyle: "zoom_in", multiColor: false, popF: 4, popS: 120,
         caps: true, shadow: true,
         baseColor: [0.0, 1.0, 1.0], hiColor: [1, 1, 1], plain: false
     },
     "Sunset Wave": {
         fontCandidates: ["Poppins-Bold", "Montserrat-Bold", "Arial-BoldMT"],
-        size: 86, posY: 0.78, wpl: 4, maxChars: 26, pause: 0.4,
+        wpl: 4, maxChars: 26, pause: 0.4,
         wordMode: "wave_word", animStyle: "wave_hop", multiColor: true, popF: 5, popS: 100,
         caps: true, shadow: true,
         baseColor: [1, 0.55, 0], hiColor: [1, 0.84, 0], plain: false
     },
     "Documentary Lower-Third": {
         fontCandidates: ["Roboto-Medium", "Arial-BoldMT", "SegoeUI-Semibold"],
-        size: 62, posY: 0.86, wpl: 7, maxChars: 42, pause: 0.5,
+        wpl: 7, maxChars: 42, pause: 0.5,
         wordMode: "full_line", animStyle: "slide_left", multiColor: false, popF: 5, popS: 100,
         caps: false, shadow: true,
         baseColor: [0.95, 0.95, 0.95], hiColor: [1, 0.84, 0], plain: false
     },
     "Active Scale Spotlight": {
         fontCandidates: ["Montserrat-ExtraBold", "Poppins-Bold", "Arial-BoldMT"],
-        size: 88, posY: 0.78, wpl: 5, maxChars: 28, pause: 0.4,
+        wpl: 5, maxChars: 28, pause: 0.4,
         wordMode: "active_scale", animStyle: "overshoot", multiColor: false, popF: 3, popS: 122,
         caps: true, shadow: true,
         baseColor: [1, 1, 1], hiColor: [1, 0.84, 0], plain: false
     },
     "Minimal Subtitle": {
         fontCandidates: ["Arial-BoldMT", "Roboto-Bold", "Helvetica-Bold", "SegoeUI-Semibold"],
-        size: 68, posY: 0.86, wpl: 7, maxChars: 40, pause: 0.5,
+        wpl: 7, maxChars: 40, pause: 0.5,
         wordMode: "full_line", animStyle: "slide_up", multiColor: false, popF: 4, popS: 100,
         caps: false, shadow: true,
         baseColor: [1, 1, 1], hiColor: [1, 1, 1], plain: false
     },
     "Plain Text (No Style)": {
         fontCandidates: ["Arial-BoldMT", "ArialMT", "Impact"],
-        size: 80, posY: 0.78, wpl: 6, maxChars: 36, pause: 0.5,
+        wpl: 6, maxChars: 36, pause: 0.5,
         wordMode: "full_line", animStyle: "steady", multiColor: false, popF: 0, popS: 100,
         caps: false, shadow: false,
         baseColor: [1, 1, 1], hiColor: [1, 1, 1], plain: true
@@ -526,16 +526,29 @@ var KARAOKE_COLOR_PRESETS = [
     { label: "Custom Hex",            hex: ""        }
 ];
 
+var GENERATION_MODES = [
+    { label: "Single Layer (Current)",       id: "single" },
+    { label: "Hybrid (Word Layers + Groups)", id: "hybrid" }
+];
+
+var HYBRID_INPOINT_MODES = [
+    { label: "Word Start (Reveal on Audio)", id: "word"  },
+    { label: "Group Start (All Visible)",    id: "group" }
+];
+
 function getDefaultUserSettings() {
     return {
         defaultFontPs:     "",
         hindiFontPs:       "",
-        defaultSize:       85,
-        wordGap:           0.4,
+        defaultSize:       140,
+        defaultPosY:       0.90,
+        wordGap:           1.2,
         maxLines:          1,
         syncOffsetMs:      0,
         defaultLang:       "hinglish",
         defaultModel:      "medium",
+        generationMode:    "single",
+        hybridInPointMode: "word",
         strokeEnabled:     false,
         strokeWidth:       3,
         strokeHex:         "#000000",
@@ -596,8 +609,11 @@ function loadUserSettings() {
                 if (typeof parsed.hindiFontPs === "string")       { def.hindiFontPs       = trimStr(parsed.hindiFontPs); }
                 if (typeof parsed.defaultLang === "string")       { def.defaultLang       = trimStr(parsed.defaultLang) || def.defaultLang; }
                 if (typeof parsed.defaultModel === "string")      { def.defaultModel      = trimStr(parsed.defaultModel) || def.defaultModel; }
+                if (parsed.generationMode === "single" || parsed.generationMode === "hybrid") { def.generationMode = parsed.generationMode; }
+                if (parsed.hybridInPointMode === "word" || parsed.hybridInPointMode === "group") { def.hybridInPointMode = parsed.hybridInPointMode; }
                 if (typeof parsed.extraPrompt === "string")       { def.extraPrompt       = trimStr(parsed.extraPrompt); }
-                if (!isNaN(Number(parsed.defaultSize)) && Number(parsed.defaultSize) >= 0) { def.defaultSize = Number(parsed.defaultSize); }
+                if (!isNaN(Number(parsed.defaultSize)) && Number(parsed.defaultSize) > 0) { def.defaultSize = Number(parsed.defaultSize); }
+                if (!isNaN(Number(parsed.defaultPosY)) && Number(parsed.defaultPosY) >= 0 && Number(parsed.defaultPosY) <= 1) { def.defaultPosY = Number(parsed.defaultPosY); }
                 if (!isNaN(Number(parsed.wordGap))     && Number(parsed.wordGap) >= 0)     { def.wordGap     = Number(parsed.wordGap); }
                 if (!isNaN(Number(parsed.maxLines)))    { def.maxLines = Math.max(1, Math.min(3, parseInt(parsed.maxLines, 10) || 1)); }
                 if (!isNaN(Number(parsed.syncOffsetMs))){ def.syncOffsetMs = Number(parsed.syncOffsetMs); }
@@ -1157,10 +1173,16 @@ function applyMotionSpecToProps(props, animId, t0, dur, popS, resScale) {
     return Boolean(def.fade);
 }
 
+function resolveAnimDurationSec(animId, popF, fps, minF) {
+    var def = ANIM_DEFS[animId] || ANIM_DEFS.steady;
+    var frames = (def.fadeF && def.fadeF > 0) ? def.fadeF : Math.max(minF || 2, popF || 4);
+    return frames / fps;
+}
+
 function addWordRevealAnimators(anims, lineWords, ranges, wordOpts, layerInPoint, fps, forceAllFade) {
     var animStyle = wordOpts.animStyle || "steady";
     var def = ANIM_DEFS[animStyle] || ANIM_DEFS.steady;
-    var animDur = Math.max(2, wordOpts.popF || 4) / fps;
+    var animDur = resolveAnimDurationSec(animStyle, wordOpts.popF, fps, 2);
     var popScale = (wordOpts.popS && wordOpts.popS !== 100) ? wordOpts.popS : 120;
     var hasFade = Boolean(def.fade || forceAllFade);
 
@@ -1266,7 +1288,7 @@ function addProgressiveColorAnimators(anims, lineWords, ranges, wordOpts, layerI
 function addFullLineMotionAnimator(layer, wordOpts, fps) {
     var animStyle = wordOpts.animStyle || "steady";
     if (animStyle === "steady") { return; }
-    var animDur = Math.max(3, wordOpts.popF || 4) / fps;
+    var animDur = resolveAnimDurationSec(animStyle, wordOpts.popF, fps, 3);
     var anims = layer.property("ADBE Text Properties").property("ADBE Text Animators");
     var ma = anims.addProperty("ADBE Text Animator");
     ma.name = "LineAnim_" + animStyle;
@@ -1365,6 +1387,12 @@ function encodeAcapMeta(cacheKey, wordsArr, rawSrcStart, rawSrcEnd) {
     return "ACAP_META:" + JSON_AC.stringify({ k: cacheKey || "", s: rawS, e: rawE, w: compact });
 }
 
+function encodeAcapGroupMeta(cacheKey, groupIdx, rawSrcStart, rawSrcEnd) {
+    var rawS = Math.round(Math.max(0, Number(rawSrcStart || 0)) * 1000) / 1000;
+    var rawE = Math.round(Math.max(rawS + 0.05, Number(rawSrcEnd || 0.1)) * 1000) / 1000;
+    return "ACAP_GRP_META:" + JSON_AC.stringify({ k: cacheKey || "", g: groupIdx || 0, s: rawS, e: rawE });
+}
+
 function parseAcapMeta(layer) {
     var cmt = "";
     try { cmt = trimStr(layer.comment); } catch (e) {}
@@ -1390,6 +1418,15 @@ function parseAcapMeta(layer) {
                 return { cacheKey: parsed.k || "", s: sVal, e: eVal, words: words };
             }
         } catch (e2) {}
+    } else if (cmt.indexOf("ACAP_GRP_META:") === 0) {
+        try {
+            var gParsed = JSON_AC.parse(cmt.substring(14));
+            if (gParsed) {
+                var gs = (gParsed.s !== undefined && gParsed.s !== null) ? Number(gParsed.s) : layer.inPoint;
+                var ge = (gParsed.e !== undefined && gParsed.e !== null) ? Number(gParsed.e) : layer.outPoint;
+                return { cacheKey: gParsed.k || "", groupIdx: parseInt(gParsed.g, 10) || 0, s: gs, e: ge, words: null };
+            }
+        } catch (e3) {}
     } else if (cmt.indexOf("ACAP_KEY:") === 0) {
         return { cacheKey: cmt.substring(9), s: layer.inPoint, e: layer.outPoint, words: null };
     }
@@ -1438,53 +1475,50 @@ function clearPropKeyframes(prop, defaultVal) {
     } catch (e) {}
 }
 
-function applyStylingToCaptionLayer(comp, layer, ld, style, idx, updatePosition) {
-    var fps = comp.frameRate || 30;
-    var layout = formatCaptionWordsLayout(ld.words);
-    var metrics = computeResMetrics(comp, style, layout.rowCount);
-    var fontEntry = style.resolveFontForText ? style.resolveFontForText(layout.text) : style.fontEntry;
-
-    var basePos = (layer.parent && layer.parent.name === "ACAP_CTRL") ? [0, 0] : [comp.width * 0.5, metrics.yPx];
-    var tf = layer.property("ADBE Transform Group");
-    clearPropKeyframes(tf.property("ADBE Position"), updatePosition ? basePos : undefined);
-    clearPropKeyframes(tf.property("ADBE Scale"), [100, 100]);
-    clearPropKeyframes(tf.property("ADBE Rotation"), 0);
-    clearPropKeyframes(tf.property("ADBE Opacity"), 100);
-
-    if (!style.plain && style.word.mode === "single_word" && style.word.animStyle !== "steady") {
-        try {
-            var defSingle = ANIM_DEFS[style.word.animStyle] || ANIM_DEFS.steady;
-            var popS = (style.word.popS && style.word.popS !== 100) ? style.word.popS : 120;
-            var dur = Math.max(3, style.word.popF || 4) / fps;
-            var curPos = tf.property("ADBE Position").value;
-            if (defSingle.scale) {
-                var sc2 = [];
-                for (var s2 = 0; s2 < defSingle.scale.length; s2++) {
-                    var v2 = defSingle.scale[s2];
-                    sc2.push((s2 === 0 && defSingle.usePopS) ? [popS, popS] : [v2[0], v2[1]]);
-                }
-                setKeyframesArr(tf.property("ADBE Scale"), buildScaledTimes(layer.inPoint, dur, defSingle.scaleT), sc2, true);
-            }
-            if (defSingle.pos) {
-                var p2 = [];
-                for (var pi2 = 0; pi2 < defSingle.pos.length; pi2++) {
-                    p2.push([curPos[0] + defSingle.pos[pi2][0] * metrics.resScale, curPos[1] + defSingle.pos[pi2][1] * metrics.resScale]);
-                }
-                setKeyframesArr(tf.property("ADBE Position"), buildScaledTimes(layer.inPoint, dur, defSingle.posT), p2, true);
-            }
-            if (defSingle.rot) {
-                setKeyframesArr(tf.property("ADBE Rotation"), buildScaledTimes(layer.inPoint, dur, defSingle.rotT), defSingle.rot, true);
-            }
-            if (defSingle.fade) {
-                setKeyframesArr(tf.property("ADBE Opacity"), [layer.inPoint, layer.inPoint + dur], [0, 100], false);
-            }
-        } catch (e) {}
+function applyTransformAnimFromDef(tf, animId, t0, dur, popS, resScale) {
+    var defSingle = ANIM_DEFS[animId] || ANIM_DEFS.steady;
+    var curPos = tf.property("ADBE Position").value;
+    if (defSingle.scale) {
+        var sc2 = [];
+        for (var s2 = 0; s2 < defSingle.scale.length; s2++) {
+            var v2 = defSingle.scale[s2];
+            sc2.push((s2 === 0 && defSingle.usePopS) ? [popS, popS] : [v2[0], v2[1]]);
+        }
+        setKeyframesArr(tf.property("ADBE Scale"), buildScaledTimes(t0, dur, defSingle.scaleT), sc2, true);
     }
+    if (defSingle.pos) {
+        var p2 = [];
+        for (var pi2 = 0; pi2 < defSingle.pos.length; pi2++) {
+            p2.push([curPos[0] + defSingle.pos[pi2][0] * resScale, curPos[1] + defSingle.pos[pi2][1] * resScale]);
+        }
+        setKeyframesArr(tf.property("ADBE Position"), buildScaledTimes(t0, dur, defSingle.posT), p2, true);
+    }
+    if (defSingle.rot) {
+        setKeyframesArr(tf.property("ADBE Rotation"), buildScaledTimes(t0, dur, defSingle.rotT), defSingle.rot, true);
+    }
+    if (defSingle.fade) {
+        setKeyframesArr(tf.property("ADBE Opacity"), [t0, t0 + dur], [0, 100], false);
+    }
+}
 
-    // Text Document styling
+function clearLayerAnimatorsAndShadow(layer) {
+    try {
+        var anims = layer.property("ADBE Text Properties").property("ADBE Text Animators");
+        while (anims.numProperties > 0) { anims.property(1).remove(); }
+    } catch (e) {}
+    try {
+        var fx = layer.property("ADBE Effect Parade");
+        for (var fi = fx.numProperties; fi >= 1; fi--) {
+            if (fx.property(fi).matchName === "ADBE Drop Shadow") { fx.property(fi).remove(); }
+        }
+    } catch (e) {}
+}
+
+function applyDocAndShadow(layer, textStr, docFillColor, style, metrics) {
+    var fontEntry = style.resolveFontForText ? style.resolveFontForText(textStr) : style.fontEntry;
     var tdProp = layer.property("ADBE Text Properties").property("ADBE Text Document");
     var doc = tdProp.value;
-    doc.text = layout.text;
+    doc.text = textStr;
     if (fontEntry) {
         try { if (fontEntry.fontObj) { doc.fontObject = fontEntry.fontObj; } } catch (e) {}
         try { if (fontEntry.psName)  { doc.font = fontEntry.psName; } } catch (e) {}
@@ -1494,13 +1528,7 @@ function applyStylingToCaptionLayer(comp, layer, ld, style, idx, updatePosition)
 
     if (!style.plain) {
         doc.applyFill = true;
-        if (style.word.mode === "single_word" && style.word.multiColor) {
-            doc.fillColor = ld.words[0].color_rgb;
-        } else if (style.word.lineAlt) {
-            doc.fillColor = (idx % 2 === 0) ? style.word.baseColor : style.word.hiColor;
-        } else {
-            doc.fillColor = style.word.baseColor;
-        }
+        doc.fillColor = docFillColor;
         try {
             if (style.stroke && style.stroke.enabled) {
                 doc.applyStroke = true;
@@ -1516,21 +1544,8 @@ function applyStylingToCaptionLayer(comp, layer, ld, style, idx, updatePosition)
     }
     tdProp.setValue(doc);
 
-    // Clear old Text Animators and Drop Shadows before applying current template
-    try {
-        var anims = layer.property("ADBE Text Properties").property("ADBE Text Animators");
-        while (anims.numProperties > 0) { anims.property(1).remove(); }
-    } catch (e) {}
-    try {
-        var fx = layer.property("ADBE Effect Parade");
-        for (var fi = fx.numProperties; fi >= 1; fi--) {
-            if (fx.property(fi).matchName === "ADBE Drop Shadow") { fx.property(fi).remove(); }
-        }
-    } catch (e) {}
-
-    if (style.plain) { return metrics; }
-
-    if (style.line.shadow) {
+    clearLayerAnimatorsAndShadow(layer);
+    if (!style.plain && style.line.shadow) {
         try {
             var ds = layer.property("ADBE Effect Parade").addProperty("ADBE Drop Shadow");
             ds.property("ADBE Drop Shadow-0001").setValue([0, 0, 0, 1]);
@@ -1540,8 +1555,39 @@ function applyStylingToCaptionLayer(comp, layer, ld, style, idx, updatePosition)
             ds.property("ADBE Drop Shadow-0005").setValue(metrics.shadowSoft);
         } catch (e) {}
     }
+}
 
-    if (style.word.mode !== "single_word") {
+function applyStylingToCaptionLayer(comp, layer, ld, style, idx, updatePosition) {
+    var fps = comp.frameRate || 30;
+    var layout = formatCaptionWordsLayout(ld.words);
+    var metrics = computeResMetrics(comp, style, layout.rowCount);
+
+    var basePos = (layer.parent && layer.parent.name === "ACAP_CTRL") ? [0, 0] : [comp.width * 0.5, metrics.yPx];
+    var tf = layer.property("ADBE Transform Group");
+    clearPropKeyframes(tf.property("ADBE Position"), updatePosition ? basePos : undefined);
+    clearPropKeyframes(tf.property("ADBE Scale"), [100, 100]);
+    clearPropKeyframes(tf.property("ADBE Rotation"), 0);
+    clearPropKeyframes(tf.property("ADBE Opacity"), 100);
+
+    if (!style.plain && style.word.mode === "single_word" && style.word.animStyle !== "steady") {
+        try {
+            var popS = (style.word.popS && style.word.popS !== 100) ? style.word.popS : 120;
+            var dur = resolveAnimDurationSec(style.word.animStyle, style.word.popF, fps, 3);
+            applyTransformAnimFromDef(tf, style.word.animStyle, layer.inPoint, dur, popS, metrics.resScale);
+        } catch (e) {}
+    }
+
+    var docFillColor = style.word.baseColor;
+    if (!style.plain) {
+        if (style.word.mode === "single_word" && style.word.multiColor) {
+            docFillColor = ld.words[0].color_rgb;
+        } else if (style.word.lineAlt) {
+            docFillColor = (idx % 2 === 0) ? style.word.baseColor : style.word.hiColor;
+        }
+    }
+    applyDocAndShadow(layer, layout.text, docFillColor, style, metrics);
+
+    if (!style.plain && style.word.mode !== "single_word") {
         applyWordAnimators(layer, ld.words, layout.ranges, style.word, fps, metrics.resScale);
     }
     return metrics;
@@ -1579,19 +1625,344 @@ function createCaptionLayer(comp, ld, style, idx, anchorTarget, prevLayer, cache
     return layer;
 }
 
+var HYBRID_GROUP_LABELS = [11, 9, 10, 14];
+
+function computeHybridWordTiming(w, grpIn, grpOut, style, fps) {
+    var mode = style.word.mode;
+    var simultaneous = (mode === "karaoke" || mode === "active_scale" || mode === "prog_color" || mode === "full_line");
+    var inPt = grpIn;
+    if (style.hybridInPointMode !== "group" && !simultaneous) {
+        inPt = Math.max(grpIn, Math.round(w.start * fps) / fps);
+        if (inPt > grpOut - (2 / fps)) { inPt = Math.max(grpIn, grpOut - (2 / fps)); }
+    }
+    var outPt = grpOut;
+    if (mode === "single_word") {
+        outPt = Math.min(grpOut, Math.max(inPt + (2 / fps), Math.round(w.end * fps) / fps));
+    }
+    return { inPoint: inPt, outPoint: outPt };
+}
+
+function layoutHybridGroupWords(wordEntries, metrics) {
+    if (!wordEntries || wordEntries.length === 0) { return; }
+    var rows = [];
+    var curRow = [];
+    for (var i = 0; i < wordEntries.length; i++) {
+        var ent = wordEntries[i];
+        if (ent.rowBreak && curRow.length > 0) {
+            rows.push(curRow);
+            curRow = [];
+        }
+        var r = null;
+        try { r = ent.layer.sourceRectAtTime(ent.layer.inPoint + 0.01, false); } catch (e) {}
+        var hasRect = Boolean(r && typeof r.width === "number" && r.width > 0);
+        var txt = String(ent.word || "");
+        var wWidth = hasRect ? r.width : Math.max(metrics.fontSize * 0.45, txt.length * metrics.fontSize * 0.54);
+        var cx = hasRect ? (r.left + r.width * 0.5) : 0;
+        var cy = -metrics.fontSize * 0.35;
+        curRow.push({ layer: ent.layer, width: wWidth, cx: cx, cy: cy });
+    }
+    if (curRow.length > 0) { rows.push(curRow); }
+
+    var spaceW = Math.max(8, Math.round(metrics.fontSize * 0.28));
+    var rowStepY = Math.round(metrics.fontSize * 1.18);
+    var rowCount = rows.length;
+
+    for (var ri = 0; ri < rowCount; ri++) {
+        var row = rows[ri];
+        var totalW = (row.length - 1) * spaceW;
+        for (var wi = 0; wi < row.length; wi++) { totalW += row[wi].width; }
+        var curX = -totalW * 0.5;
+        var yRow = (ri - (rowCount - 1) * 0.5) * rowStepY;
+        for (var wi2 = 0; wi2 < row.length; wi2++) {
+            var item = row[wi2];
+            var xPos = curX + item.width * 0.5;
+            try {
+                var tf = item.layer.property("ADBE Transform Group");
+                tf.property("ADBE Anchor Point").setValue([item.cx, item.cy]);
+                tf.property("ADBE Position").setValue([xPos, yRow]);
+            } catch (e2) {}
+            curX += item.width + spaceW;
+        }
+    }
+}
+
+function applyHybridWordAnimations(wordLyr, w, grpIn, style, metrics, fps) {
+    if (style.plain) { return; }
+    var mode = style.word.mode;
+    var animStyle = style.word.animStyle || "steady";
+    var popS = (style.word.popS && style.word.popS !== 100) ? style.word.popS : 120;
+    var dur = resolveAnimDurationSec(animStyle, style.word.popF, fps, 2);
+    var len = Math.max(1, String(w.word || "").length);
+    var tf = wordLyr.property("ADBE Transform Group");
+    var tAnim = (style.hybridInPointMode === "word" && mode !== "full_line") ? wordLyr.inPoint : Math.max(grpIn, w.start);
+    if (mode === "full_line") { tAnim = grpIn; }
+
+    if (mode === "typewriter") {
+        var animsTw = wordLyr.property("ADBE Text Properties").property("ADBE Text Animators");
+        addTypewriterAnimator(animsTw, [w], [{ c0: 0, c1: len }]);
+        return;
+    }
+
+    if (mode === "karaoke") {
+        var animsK = wordLyr.property("ADBE Text Properties").property("ADBE Text Animators");
+        var ka = animsK.addProperty("ADBE Text Animator");
+        ka.name = "KaraokeWord";
+        addIndexSelector(ka, 0, len);
+        var kaP = ka.property("ADBE Text Animator Properties");
+        kaP.addProperty("ADBE Text Fill Color").setValue(style.word.hiColor);
+        var opK = kaP.addProperty("ADBE Text Opacity");
+        if (w.start > grpIn) {
+            opK.setValueAtTime(Math.max(grpIn, w.start - (1 / fps)), 0);
+            try { opK.setInterpolationTypeAtKey(opK.numKeys, KeyframeInterpolationType.HOLD); } catch (e) {}
+        }
+        opK.setValueAtTime(w.start, 100);
+        try { opK.setInterpolationTypeAtKey(opK.numKeys, KeyframeInterpolationType.HOLD); } catch (e2) {}
+        if (w.end < wordLyr.outPoint) {
+            opK.setValueAtTime(w.end, 0);
+            try { opK.setInterpolationTypeAtKey(opK.numKeys, KeyframeInterpolationType.HOLD); } catch (e3) {}
+        }
+        if (style.word.popF > 0 && popS !== 100) {
+            setKeyframesArr(tf.property("ADBE Scale"), [w.start, Math.min(w.end, w.start + dur), w.end], [[popS, popS], [popS, popS], [100, 100]], true);
+        }
+        return;
+    }
+
+    if (mode === "active_scale") {
+        var tMid = Math.min(w.end, w.start + dur);
+        setKeyframesArr(tf.property("ADBE Scale"), [w.start, tMid, w.end], [[popS, popS], [popS, popS], [100, 100]], true);
+        return;
+    }
+
+    if (mode === "prog_color") {
+        var animsPc = wordLyr.property("ADBE Text Properties").property("ADBE Text Animators");
+        var pa = animsPc.addProperty("ADBE Text Animator");
+        pa.name = "ProgClrWord";
+        addIndexSelector(pa, 0, len);
+        var paP = pa.property("ADBE Text Animator Properties");
+        paP.addProperty("ADBE Text Fill Color").setValue(style.word.multiColor ? w.color_rgb : style.word.hiColor);
+        var opP = paP.addProperty("ADBE Text Opacity");
+        if (w.start > grpIn) {
+            opP.setValueAtTime(Math.max(grpIn, w.start - (1 / fps)), 0);
+            try { opP.setInterpolationTypeAtKey(opP.numKeys, KeyframeInterpolationType.HOLD); } catch (e4) {}
+        }
+        opP.setValueAtTime(w.start, 100);
+        return;
+    }
+
+    // Standard entrance animations (word_reveal / wave_word / full_line / single_word)
+    var def = ANIM_DEFS[animStyle] || ANIM_DEFS.steady;
+    if (animStyle !== "steady") {
+        applyTransformAnimFromDef(tf, animStyle, tAnim, dur, popS, metrics.resScale);
+        if (def.skew || def.track) {
+            var animsExtra = wordLyr.property("ADBE Text Properties").property("ADBE Text Animators");
+            var ea = animsExtra.addProperty("ADBE Text Animator");
+            ea.name = "WordAnim_" + animStyle;
+            addIndexSelector(ea, 0, len);
+            var eaP = ea.property("ADBE Text Animator Properties");
+            if (def.skew)  { setKeyframesArr(eaP.addProperty("ADBE Text Skew"), buildScaledTimes(tAnim, dur, def.skewT), def.skew, true); }
+            if (def.track) { setKeyframesArr(eaP.addProperty("ADBE Text Tracking Amount"), buildScaledTimes(tAnim, dur, def.trackT), def.track, true); }
+        }
+    } else if (mode === "wave_word") {
+        setKeyframesArr(tf.property("ADBE Opacity"), [tAnim, tAnim + dur], [0, 100], false);
+    }
+}
+
+function createHybridCaptionGroup(comp, ld, style, gIdx, anchorTarget, prevLayer, cacheKey) {
+    var fps = comp.frameRate || 30;
+    var inF = Math.round(ld.start * fps);
+    var outF = Math.round(ld.end * fps);
+    if (outF <= inF) { outF = inF + 2; }
+    var grpIn = inF / fps;
+    var grpOut = outF / fps;
+
+    var grpStr = (gIdx + 1) < 10 ? ("0" + (gIdx + 1)) : String(gIdx + 1);
+    var grpLabel = HYBRID_GROUP_LABELS[gIdx % HYBRID_GROUP_LABELS.length];
+
+    // Row count for resolution Pos Y clamping
+    var rowCount = 1;
+    for (var rc = 1; rc < ld.words.length; rc++) {
+        if (ld.words[rc].rowBreak) { rowCount++; }
+    }
+    var metrics = computeResMetrics(comp, style, rowCount);
+
+    var grpNull = comp.layers.addNull();
+    grpNull.name = "ACAP_GRP_" + grpStr;
+    grpNull.label = grpLabel;
+    grpNull.inPoint = grpIn;
+    grpNull.outPoint = grpOut;
+    try {
+        var gTf = grpNull.property("ADBE Transform Group");
+        gTf.property("ADBE Anchor Point").setValue([0, 0]);
+        gTf.property("ADBE Position").setValue([comp.width * 0.5, metrics.yPx]);
+    } catch (e) {}
+    try {
+        var gShift = (ld.words.length > 0 && ld.words[0].rawStart !== undefined) ? (ld.words[0].start - ld.words[0].rawStart) : 0;
+        grpNull.comment = encodeAcapGroupMeta(cacheKey, gIdx, Math.max(0, ld.start - gShift), Math.max(0.05, ld.end - gShift));
+    } catch (e2) {}
+
+    try {
+        if (anchorTarget) { grpNull.moveBefore(anchorTarget); }
+        else if (prevLayer) { grpNull.moveAfter(prevLayer); }
+    } catch (e3) {}
+
+    var lastCreated = grpNull;
+    var wordEntries = [];
+    for (var wi = 0; wi < ld.words.length; wi++) {
+        var w = ld.words[wi];
+        var wStr = (wi + 1) < 10 ? ("0" + (wi + 1)) : String(wi + 1);
+        var wLayer = comp.layers.addText(w.word);
+        wLayer.name = "ACAP_G" + grpStr + "_W" + wStr + "_" + String(w.word).substring(0, 14);
+        wLayer.label = grpLabel;
+
+        var timing = computeHybridWordTiming(w, grpIn, grpOut, style, fps);
+        wLayer.inPoint = timing.inPoint;
+        wLayer.outPoint = timing.outPoint;
+        try {
+            var wShift = (w.rawStart !== undefined) ? (w.start - w.rawStart) : 0;
+            wLayer.comment = encodeAcapMeta(cacheKey, [w], Math.max(0, grpIn - wShift), Math.max(0.05, grpOut - wShift));
+        } catch (e4) {}
+
+        try { wLayer.moveAfter(lastCreated); } catch (e5) {}
+        wLayer.parent = grpNull;
+        lastCreated = wLayer;
+
+        var wFill = style.word.baseColor;
+        if (!style.plain) {
+            if (style.word.multiColor) { wFill = w.color_rgb; }
+            else if (style.word.lineAlt) { wFill = (gIdx % 2 === 0) ? style.word.baseColor : style.word.hiColor; }
+        }
+        applyDocAndShadow(wLayer, w.word, wFill, style, metrics);
+        wordEntries.push({ layer: wLayer, word: w.word, rowBreak: Boolean(w.rowBreak), wObj: w });
+    }
+
+    // Measure text bounds & lay out centered multi-row coordinates BEFORE adding scale/slide transforms
+    layoutHybridGroupWords(wordEntries, metrics);
+
+    for (var ai = 0; ai < wordEntries.length; ai++) {
+        applyHybridWordAnimations(wordEntries[ai].layer, wordEntries[ai].wObj, grpIn, style, metrics, fps);
+    }
+
+    return { groupLayer: grpNull, tailLayer: lastCreated };
+}
+
 function isCaptionTextLayer(lyr) {
     if (!lyr || lyr.name.indexOf("ACAP_") !== 0) { return false; }
-    if (lyr.name === "ACAP_CTRL" || lyr.name === "ACAP_SAFE_GUIDE") { return false; }
+    if (lyr.name === "ACAP_CTRL" || lyr.name === "ACAP_SAFE_GUIDE" || lyr.name.indexOf("ACAP_GRP_") === 0) { return false; }
     try { return Boolean(lyr.property("ADBE Text Properties") && lyr.property("ADBE Text Properties").property("ADBE Text Document")); } catch (e) { return false; }
+}
+
+function restyleHybridGroups(comp, grpLayers, ctrlNull, style) {
+    var fps = comp.frameRate || 30;
+    var offSec = Number(style.word.offsetSec || 0);
+    var firstMetrics = computeResMetrics(comp, style, style.line.maxLines || 1);
+
+    app.beginUndoGroup("AutoCaption Re-style Hybrid");
+    try {
+        if (ctrlNull) {
+            try { ctrlNull.property("ADBE Transform Group").property("ADBE Position").setValue([comp.width * 0.5, firstMetrics.yPx]); } catch (e) {}
+        }
+        for (var gi = 0; gi < grpLayers.length; gi++) {
+            var grp = grpLayers[gi];
+            var gMeta = parseAcapMeta(grp);
+            if (gMeta) {
+                var newGIn  = Math.max(0, gMeta.s + offSec);
+                var newGOut = Math.max(newGIn + (2 / fps), gMeta.e + offSec);
+                grp.inPoint  = Math.round(newGIn * fps) / fps;
+                grp.outPoint = Math.round(newGOut * fps) / fps;
+            }
+            var childWords = [];
+            for (var li = 1; li <= comp.numLayers; li++) {
+                var c = comp.layer(li);
+                if (c.parent === grp && isCaptionTextLayer(c)) {
+                    childWords.push(c);
+                }
+            }
+            if (childWords.length === 0) { continue; }
+
+            var rawWordsForGrp = [];
+            var rowCount = 1;
+            for (var ci = 0; ci < childWords.length; ci++) {
+                var wl = childWords[ci];
+                var wm = parseAcapMeta(wl);
+                var liveTxt = "";
+                try { liveTxt = trimStr(wl.property("ADBE Text Properties").property("ADBE Text Document").value.text); } catch (e2) {}
+                var wRaw = (wm && wm.words && wm.words.length > 0) ? wm.words[0] : null;
+                var wWordTxt = liveTxt || (wRaw ? wRaw.word : "");
+                if (wRaw) {
+                    var liveC = stripEdgePunctuation(liveTxt).toLowerCase();
+                    var metaC = stripEdgePunctuation(wRaw.word).toLowerCase();
+                    if (liveC === metaC) { wWordTxt = wRaw.word; }
+                }
+                var rb = wRaw ? Boolean(wRaw.rowBreak) : false;
+                if (ci > 0 && rb) { rowCount++; }
+                rawWordsForGrp.push({
+                    word:      wWordTxt,
+                    start:     wRaw ? wRaw.rawStart : wl.inPoint,
+                    end:       wRaw ? wRaw.rawEnd : wl.outPoint,
+                    rawStart:  wRaw ? wRaw.rawStart : wl.inPoint,
+                    rawEnd:    wRaw ? wRaw.rawEnd : wl.outPoint,
+                    color_rgb: wRaw ? wRaw.color_rgb : PALETTE[ci % PALETTE.length],
+                    rowBreak:  rb
+                });
+            }
+            var prepGrp = prepareWords(rawWordsForGrp, style.word);
+            var metrics = computeResMetrics(comp, style, rowCount);
+            try {
+                grp.property("ADBE Transform Group").property("ADBE Position").setValue(
+                    (ctrlNull && grp.parent === ctrlNull) ? [0, 0] : [comp.width * 0.5, metrics.yPx]
+                );
+            } catch (e3) {}
+
+            var wordEntries = [];
+            for (var wi = 0; wi < childWords.length && wi < prepGrp.length; wi++) {
+                var wLyr = childWords[wi];
+                var pw = prepGrp[wi];
+                var tSpec = computeHybridWordTiming(pw, grp.inPoint, grp.outPoint, style, fps);
+                wLyr.inPoint = tSpec.inPoint;
+                wLyr.outPoint = tSpec.outPoint;
+
+                var tfW = wLyr.property("ADBE Transform Group");
+                clearPropKeyframes(tfW.property("ADBE Position"), undefined);
+                clearPropKeyframes(tfW.property("ADBE Scale"), [100, 100]);
+                clearPropKeyframes(tfW.property("ADBE Rotation"), 0);
+                clearPropKeyframes(tfW.property("ADBE Opacity"), 100);
+
+                var wFill = style.word.baseColor;
+                if (!style.plain) {
+                    if (style.word.multiColor) { wFill = pw.color_rgb; }
+                    else if (style.word.lineAlt) { wFill = (gi % 2 === 0) ? style.word.baseColor : style.word.hiColor; }
+                }
+                applyDocAndShadow(wLyr, pw.word, wFill, style, metrics);
+                try {
+                    var wmOld = parseAcapMeta(wLyr);
+                    var kOld = wmOld ? wmOld.cacheKey : (gMeta ? gMeta.cacheKey : "");
+                    wLyr.comment = encodeAcapMeta(kOld, [pw], gMeta ? gMeta.s : Math.max(0, grp.inPoint - offSec), gMeta ? gMeta.e : Math.max(0.05, grp.outPoint - offSec));
+                } catch (e4) {}
+                wordEntries.push({ layer: wLyr, word: pw.word, rowBreak: pw.rowBreak, wObj: pw });
+            }
+            layoutHybridGroupWords(wordEntries, metrics);
+            for (var ai = 0; ai < wordEntries.length; ai++) {
+                applyHybridWordAnimations(wordEntries[ai].layer, wordEntries[ai].wObj, grp.inPoint, style, metrics, fps);
+            }
+        }
+    } finally {
+        app.endUndoGroup();
+    }
+    return grpLayers.length;
 }
 
 function restyleExistingACAPLayers(comp, style) {
     var targets = [];
+    var grpLayers = [];
     var ctrlNull = null;
     for (var i = 1; i <= comp.numLayers; i++) {
         var lyr = comp.layer(i);
         if (lyr.name === "ACAP_CTRL") { ctrlNull = lyr; }
+        else if (lyr.name.indexOf("ACAP_GRP_") === 0) { grpLayers.push(lyr); }
         else if (isCaptionTextLayer(lyr)) { targets.push(lyr); }
+    }
+    if (grpLayers.length > 0) {
+        return restyleHybridGroups(comp, grpLayers, ctrlNull, style);
     }
     if (targets.length === 0) { return 0; }
 
@@ -1708,8 +2079,21 @@ function toggleSafeZoneGuide(comp) {
 }
 
 function generateForTargets(comp, targetSpec, rawWords, style, cacheKey, onProgress) {
-    var createdLayers = [];
+    var createdRoots = [];
+    var isHybrid = (style.generationMode === "hybrid");
+    var singleWordGrouping = !isHybrid && (style.word.mode === "single_word");
     var wordsAll = prepareWords(rawWords, style.word);
+
+    function emitBlock(ld, idx, anchorTarget, prevTail) {
+        if (isHybrid) {
+            var res = createHybridCaptionGroup(comp, ld, style, idx, anchorTarget, prevTail, cacheKey);
+            createdRoots.push(res.groupLayer);
+            return res.tailLayer;
+        }
+        var layer = createCaptionLayer(comp, ld, style, idx, anchorTarget, prevTail, cacheKey);
+        createdRoots.push(layer);
+        return layer;
+    }
 
     app.beginUndoGroup("AutoCaption Generate");
     try {
@@ -1738,13 +2122,13 @@ function generateForTargets(comp, targetSpec, rawWords, style, cacheKey, onProgr
                     }
                 }
                 if (sliceWords.length === 0) { continue; }
-                var bLines = groupLines(sliceWords, style.line, style.word.mode === "single_word");
+                var bLines = groupLines(sliceWords, style.line, singleWordGrouping);
+                var batchTail = null;
                 for (var bli = 0; bli < bLines.length; bli++) {
-                    var bLayer = createCaptionLayer(comp, bLines[bli], style, globalIdx++, targetLyr, null, cacheKey);
-                    createdLayers.push(bLayer);
+                    batchTail = emitBlock(bLines[bli], globalIdx++, (bli === 0 ? targetLyr : null), batchTail);
                 }
             }
-            if (onProgress) { onProgress(createdLayers.length, Math.max(1, createdLayers.length)); }
+            if (onProgress) { onProgress(createdRoots.length, Math.max(1, createdRoots.length)); }
         } else {
             var singleTarget = (targetSpec.kind === "layer") ? targetSpec.layer : null;
             var filteredWords = wordsAll;
@@ -1758,24 +2142,23 @@ function generateForTargets(comp, targetSpec, rawWords, style, cacheKey, onProgr
                     if (wMid >= wa0 - 0.05 && wMid <= wa1 + 0.05) { filteredWords.push(ww); }
                 }
             }
-            var lines = groupLines(filteredWords, style.line, style.word.mode === "single_word");
-            var prevLayer = null;
+            var lines = groupLines(filteredWords, style.line, singleWordGrouping);
+            var prevTail = null;
             for (var i = 0; i < lines.length; i++) {
                 if (onProgress) { onProgress(i + 1, lines.length); }
-                prevLayer = createCaptionLayer(comp, lines[i], style, i, singleTarget, prevLayer, cacheKey);
-                createdLayers.push(prevLayer);
+                prevTail = emitBlock(lines[i], i, (i === 0 ? singleTarget : null), prevTail);
                 if (i % 6 === 0) { try { $.sleep(0); } catch (e) {} }
             }
         }
 
-        if (!style.plain && style.useControllerNull && createdLayers.length > 0) {
+        if (!style.plain && style.useControllerNull && createdRoots.length > 0) {
             var ctrlMetrics = computeResMetrics(comp, style, style.line.maxLines || 1);
-            createControllerNull(comp, createdLayers, style.line.posY, cacheKey, createdLayers[0], ctrlMetrics);
+            createControllerNull(comp, createdRoots, style.line.posY, cacheKey, createdRoots[0], ctrlMetrics);
         }
     } finally {
         app.endUndoGroup();
     }
-    return createdLayers.length;
+    return createdRoots.length;
 }
 
 function clearACAPLayers(comp, onlyCacheKey, includeGuide) {
@@ -2228,7 +2611,7 @@ function buildUI(root) {
     rowL1.add("statictext", undefined, "Chars:");
     var etMaxChars = rowL1.add("edittext", undefined, "24");   etMaxChars.preferredSize.width = 30;
     rowL1.add("statictext", undefined, "Size:");
-    var etSize     = rowL1.add("edittext", undefined, "85");   etSize.preferredSize.width = 34;
+    var etSize     = rowL1.add("edittext", undefined, String((!isNaN(ST.settings.defaultSize) && ST.settings.defaultSize > 0) ? ST.settings.defaultSize : 85)); etSize.preferredSize.width = 34;
     rowL1.add("statictext", undefined, "Nudge:");
     var etNudgeMs  = rowL1.add("edittext", undefined, "0");    etNudgeMs.preferredSize.width = 36;
     etNudgeMs.helpTip = "Per-run timing nudge in ms (e.g. -150 or +150), added to Settings Sync Offset";
@@ -2236,12 +2619,8 @@ function buildUI(root) {
     var rowL2 = pLines.add("group");
     rowL2.orientation = "row";
     rowL2.alignChildren = ["left", "center"];
-    rowL2.spacing = 4;
-    rowL2.add("statictext", undefined, "Pos Y:");
-    var etPosY      = rowL2.add("edittext", undefined, "0.78"); etPosY.preferredSize.width = 36;
-    var btnSafePos  = rowL2.add("button", undefined, "Safe");   btnSafePos.preferredSize.width = 36;
-    btnSafePos.helpTip = "Snap Pos Y to Reels/Shorts safe zone (0.78)";
-    var btnSafeGuide = rowL2.add("button", undefined, "Guide"); btnSafeGuide.preferredSize.width = 40;
+    rowL2.spacing = 6;
+    var btnSafeGuide = rowL2.add("button", undefined, "Guide"); btnSafeGuide.preferredSize.width = 44;
     btnSafeGuide.helpTip = "Toggle non-rendering ACAP_SAFE_GUIDE overlay layer";
     var chkShadow   = rowL2.add("checkbox", undefined, "Shadow"); chkShadow.value = true;
     var chkCache    = rowL2.add("checkbox", undefined, "Cache");  chkCache.value = true;
@@ -2355,6 +2734,40 @@ function buildUI(root) {
     rowDefLang.add("statictext", undefined, "Model:");
     var ddDefModel = rowDefLang.add("dropdownlist", undefined, MODEL_NAMES);
     ddDefModel.preferredSize.width = 68;
+
+    var rowDefGenMode = pDef.add("group");
+    rowDefGenMode.orientation = "row";
+    rowDefGenMode.alignChildren = ["left", "center"];
+    rowDefGenMode.spacing = 4;
+    rowDefGenMode.add("statictext", undefined, "Engine:").preferredSize.width = 52;
+    var genModeLabels = [];
+    for (var gmi = 0; gmi < GENERATION_MODES.length; gmi++) { genModeLabels.push(GENERATION_MODES[gmi].label); }
+    var ddDefGenMode = rowDefGenMode.add("dropdownlist", undefined, genModeLabels);
+    ddDefGenMode.alignment = ["fill", "center"];
+    ddDefGenMode.helpTip = "Single Layer (Current) or Hybrid Mode (per-word layers inside timeline Caption Groups)";
+
+    var rowDefHybridIn = pDef.add("group");
+    rowDefHybridIn.orientation = "row";
+    rowDefHybridIn.alignChildren = ["left", "center"];
+    rowDefHybridIn.spacing = 4;
+    rowDefHybridIn.add("statictext", undefined, "InPoint Anim:").preferredSize.width = 76;
+    var hybInLabels = [];
+    for (var hii = 0; hii < HYBRID_INPOINT_MODES.length; hii++) { hybInLabels.push(HYBRID_INPOINT_MODES[hii].label); }
+    var ddDefHybridInPt = rowDefHybridIn.add("dropdownlist", undefined, hybInLabels);
+    ddDefHybridInPt.alignment = ["fill", "center"];
+    ddDefHybridInPt.helpTip = "Controls default word inPoint animation timing in Hybrid Mode";
+
+    var rowDefPos = pDef.add("group");
+    rowDefPos.orientation = "row";
+    rowDefPos.alignChildren = ["left", "center"];
+    rowDefPos.spacing = 4;
+    rowDefPos.add("statictext", undefined, "Pos Y:").preferredSize.width = 52;
+    var etDefPosY = rowDefPos.add("edittext", undefined, String(ST.settings.defaultPosY));
+    etDefPosY.preferredSize.width = 44;
+    etDefPosY.helpTip = "Vertical caption position (0.0 = top, 1.0 = bottom; 0.78 = Shorts/Reels safe)";
+    var btnDefSafePos = rowDefPos.add("button", undefined, "Safe");
+    btnDefSafePos.preferredSize.width = 42;
+    btnDefSafePos.helpTip = "Snap Pos Y to Reels/Shorts safe zone (0.78)";
 
     var rowDefStroke = pDef.add("group");
     rowDefStroke.orientation = "row";
@@ -2716,6 +3129,7 @@ function buildUI(root) {
         if (ddDefHindiFont.items.length > hindiIdx) { ddDefHindiFont.selection = ddDefHindiFont.items[hindiIdx]; }
 
         etDefSize.text    = String(ST.settings.defaultSize);
+        etDefPosY.text    = String(ST.settings.defaultPosY !== undefined ? ST.settings.defaultPosY : 0.78);
         etDefWordGap.text = String(ST.settings.wordGap);
         var mLineIdx = Math.max(0, Math.min(2, (parseInt(ST.settings.maxLines, 10) || 1) - 1));
         if (ddDefMaxLines.items.length > mLineIdx) { ddDefMaxLines.selection = ddDefMaxLines.items[mLineIdx]; }
@@ -2726,6 +3140,13 @@ function buildUI(root) {
         }
         for (var mi2 = 0; mi2 < MODEL_NAMES.length; mi2++) {
             if (MODEL_NAMES[mi2] === ST.settings.defaultModel) { ddDefModel.selection = ddDefModel.items[mi2]; break; }
+        }
+
+        for (var gm2 = 0; gm2 < GENERATION_MODES.length; gm2++) {
+            if (GENERATION_MODES[gm2].id === ST.settings.generationMode) { ddDefGenMode.selection = ddDefGenMode.items[gm2]; break; }
+        }
+        for (var hi3 = 0; hi3 < HYBRID_INPOINT_MODES.length; hi3++) {
+            if (HYBRID_INPOINT_MODES[hi3].id === ST.settings.hybridInPointMode) { ddDefHybridInPt.selection = ddDefHybridInPt.items[hi3]; break; }
         }
 
         chkDefStroke.value   = Boolean(ST.settings.strokeEnabled);
@@ -2767,7 +3188,7 @@ function buildUI(root) {
 
     function updateLineFieldStates() {
         var wModeObj = WORD_DISPLAY_MODES[ddWordMode.selection ? ddWordMode.selection.index : 0];
-        var multiWord = (wModeObj.id !== "single_word");
+        var multiWord = (ST.settings.generationMode === "hybrid") || (wModeObj.id !== "single_word");
         etWpl.enabled      = multiWord;
         etMaxChars.enabled = multiWord;
     }
@@ -2793,8 +3214,7 @@ function buildUI(root) {
 
         etWpl.text          = String(tpl.wpl);
         etMaxChars.text     = String(tpl.maxChars);
-        etSize.text         = String((ST.settings.defaultSize > 0) ? ST.settings.defaultSize : tpl.size);
-        etPosY.text         = String(tpl.posY);
+        etSize.text         = String((!isNaN(ST.settings.defaultSize) && ST.settings.defaultSize > 0) ? ST.settings.defaultSize : 85);
         chkShadow.value     = Boolean(tpl.shadow);
 
         updateLineFieldStates();
@@ -2809,8 +3229,13 @@ function buildUI(root) {
         var langObj  = LANGUAGES[ddLang.selection ? ddLang.selection.index : 0];
         var popS = parseFloat(etPopScale.text);
         if (isNaN(popS) || popS < 10) { popS = 100; }
-        var popF = (animObj.id === "steady") ? 0 : (base.popF > 0 ? base.popF : 4);
+        var animDef = ANIM_DEFS[animObj.id] || ANIM_DEFS.steady;
+        var popF = (animObj.id === "steady") ? 0 : (animDef.fadeF ? animDef.fadeF : (base.popF > 0 ? base.popF : 4));
         var gapVal = (!isNaN(ST.settings.wordGap) && ST.settings.wordGap >= 0) ? ST.settings.wordGap : base.pause;
+        var defSize = (!isNaN(ST.settings.defaultSize) && ST.settings.defaultSize > 0) ? ST.settings.defaultSize : 85;
+        var posYVal = (!isNaN(ST.settings.defaultPosY) && ST.settings.defaultPosY >= 0 && ST.settings.defaultPosY <= 1) ? ST.settings.defaultPosY : 0.78;
+        var parsedSize = parseFloat(etSize.text);
+        var sizeVal = (!isNaN(parsedSize) && parsedSize > 0) ? parsedSize : defSize;
         var hiRgb = (wModeObj.id === "karaoke") ? hexToRgbNorm(ST.settings.karaokeHex) : base.hiColor;
 
         var nudgeMs = parseFloat(etNudgeMs.text);
@@ -2824,6 +3249,8 @@ function buildUI(root) {
         return {
             name:              tplKey,
             plain:             Boolean(base.plain),
+            generationMode:    ST.settings.generationMode || "single",
+            hybridInPointMode: ST.settings.hybridInPointMode || "word",
             fontEntry:         resolveFontForLanguageAndText(base.fontCandidates, langObj ? langObj.code : "hinglish", ""),
             resolveFontForText: function (txt) {
                 return resolveFontForLanguageAndText(base.fontCandidates, langObj ? langObj.code : "hinglish", txt);
@@ -2854,8 +3281,8 @@ function buildUI(root) {
                 maxChars: Math.max(8, parseInt(etMaxChars.text, 10) || base.maxChars),
                 maxLines: maxLinesVal,
                 pause:    gapVal,
-                size:     parseFloat(etSize.text) || base.size,
-                posY:     isNaN(parseFloat(etPosY.text)) ? base.posY : parseFloat(etPosY.text),
+                size:     sizeVal,
+                posY:     posYVal,
                 shadow:   chkShadow.value
             }
         };
@@ -2978,14 +3405,41 @@ function buildUI(root) {
 
         app.beginUndoGroup("AutoCaption Edit Layer");
         try {
+            var isHybridChild = false;
+            try { isHybridChild = Boolean(lyr.parent && lyr.parent.name.indexOf("ACAP_GRP_") === 0); } catch (e0) {}
+
             if (lyr.name.indexOf("ACAP_") === 0) {
+                var hybMatch = lyr.name.match(/^(ACAP_G\d+_W\d+_)/);
                 var numMatch = lyr.name.match(/^ACAP_(\d+)_/);
-                var numPrefix = numMatch ? ("ACAP_" + numMatch[1] + "_") : "ACAP_ED_";
+                var numPrefix = hybMatch ? hybMatch[1] : (numMatch ? ("ACAP_" + numMatch[1] + "_") : "ACAP_ED_");
                 var preview = formatCaptionWordsLayout(prepared).text.replace(/\r/g, " ").substring(0, 18);
                 lyr.name = numPrefix + preview;
             }
-            try { lyr.comment = encodeAcapMeta(ctxEdit.cacheKey, prepared, lyr.inPoint, lyr.outPoint); } catch (e2) {}
-            applyStylingToCaptionLayer(comp, lyr, { words: prepared, start: lyr.inPoint, end: lyr.outPoint }, style, 0, false);
+
+            if (isHybridChild) {
+                var singleWordStr = formatCaptionWordsLayout(prepared).text.replace(/\r/g, " ");
+                var firstPrep = prepared[0];
+                var mergedWord = {
+                    word:      singleWordStr,
+                    start:     firstPrep.start,
+                    end:       prepared[prepared.length - 1].end,
+                    rawStart:  firstPrep.rawStart,
+                    rawEnd:    prepared[prepared.length - 1].rawEnd,
+                    color_rgb: firstPrep.color_rgb,
+                    rowBreak:  (ctxEdit.meta && ctxEdit.meta.words && ctxEdit.meta.words[0]) ? ctxEdit.meta.words[0].rowBreak : false
+                };
+                try {
+                    var tdEdit = lyr.property("ADBE Text Properties").property("ADBE Text Document");
+                    var dEdit = tdEdit.value;
+                    dEdit.text = singleWordStr;
+                    tdEdit.setValue(dEdit);
+                    lyr.comment = encodeAcapMeta(ctxEdit.cacheKey, [mergedWord], lyr.parent.inPoint, lyr.parent.outPoint);
+                } catch (e2) {}
+                restyleHybridGroups(comp, [lyr.parent], null, style);
+            } else {
+                try { lyr.comment = encodeAcapMeta(ctxEdit.cacheKey, prepared, lyr.inPoint, lyr.outPoint); } catch (e3) {}
+                applyStylingToCaptionLayer(comp, lyr, { words: prepared, start: lyr.inPoint, end: lyr.outPoint }, style, 0, false);
+            }
         } finally {
             app.endUndoGroup();
         }
@@ -3035,8 +3489,8 @@ function buildUI(root) {
         }
     };
 
-    btnSafePos.onClick = function () {
-        etPosY.text = "0.78";
+    btnDefSafePos.onClick = function () {
+        etDefPosY.text = "0.78";
     };
 
     ddLang.onChange = function () { updateSourceSummary(); };
@@ -3095,23 +3549,29 @@ function buildUI(root) {
         var defFontPs    = (defFontIdx > 0 && ST.fonts[defFontIdx - 1]) ? ST.fonts[defFontIdx - 1].psName : "";
         var hindiFontIdx = ddDefHindiFont.selection ? ddDefHindiFont.selection.index : 0;
         var hindiFontPs  = (hindiFontIdx > 0 && ST.fonts[hindiFontIdx - 1]) ? ST.fonts[hindiFontIdx - 1].psName : "";
-        var defSize      = parseFloat(etDefSize.text);    if (isNaN(defSize) || defSize < 0)   { defSize = 85; }
+        var defSize      = parseFloat(etDefSize.text);    if (isNaN(defSize) || defSize <= 0)  { defSize = 85; }
+        var defPosY      = parseFloat(etDefPosY.text);    if (isNaN(defPosY) || defPosY < 0 || defPosY > 1) { defPosY = 0.78; }
         var wGap         = parseFloat(etDefWordGap.text); if (isNaN(wGap) || wGap < 0)         { wGap = 0.4; }
         var sW           = parseFloat(etDefStrokeW.text); if (isNaN(sW) || sW < 0)             { sW = 3; }
         var syncMs       = parseFloat(etDefSyncMs.text);  if (isNaN(syncMs))                   { syncMs = 0; }
         var maxL         = ddDefMaxLines.selection ? (ddDefMaxLines.selection.index + 1) : 1;
         var defLangObj   = LANGUAGES[ddDefLang.selection ? ddDefLang.selection.index : 0];
         var defModStr    = MODEL_NAMES[ddDefModel.selection ? ddDefModel.selection.index : 3];
+        var genModeObj   = GENERATION_MODES[ddDefGenMode.selection ? ddDefGenMode.selection.index : 0];
+        var hybInObj     = HYBRID_INPOINT_MODES[ddDefHybridInPt.selection ? ddDefHybridInPt.selection.index : 0];
 
         ST.settings = {
             defaultFontPs:     defFontPs,
             hindiFontPs:       hindiFontPs,
             defaultSize:       defSize,
+            defaultPosY:       defPosY,
             wordGap:           wGap,
             maxLines:          maxL,
             syncOffsetMs:      syncMs,
             defaultLang:       defLangObj.code,
             defaultModel:      defModStr,
+            generationMode:    genModeObj ? genModeObj.id : "single",
+            hybridInPointMode: hybInObj ? hybInObj.id : "word",
             strokeEnabled:     chkDefStroke.value,
             strokeWidth:       sW,
             strokeHex:         normalizeHexColor(etDefStrokeHex.text, "#000000"),
@@ -3126,6 +3586,8 @@ function buildUI(root) {
         syncSettingsToSettingsUI();
         selectDropdownByLangAndModel(ST.settings.defaultLang, ST.settings.defaultModel);
         applyTemplateToControls(ddTpl.selection ? ddTpl.selection.text : STYLE_KEYS[0]);
+        updateLineFieldStates();
+        updateSourceSummary();
 
         lblSettingsStatus.text = ok ? "Saved defaults! Applied to Captions tab." : "Applied in memory (could not write disk file).";
         try {
