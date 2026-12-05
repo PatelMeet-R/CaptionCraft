@@ -1,11 +1,11 @@
 ﻿// =============================================================================
-//  AutoCaption_Panel.jsx  v4.2.7  (3-Screen UI: Captions | Edit Text | Settings)
+//  AutoCaption_Panel.jsx  v4.3.0  (Dark studio UI: Captions | Edit Text | Settings)
 //  Dockable ScriptUI Panel for After Effects 2024+
 // =============================================================================
 
 (function AutoCaptionPanel(thisObj) {
 
-var VERSION       = "4.2.7";
+var VERSION       = "4.3.0";
 var PYTHON_EXE    = "C:\\Users\\Asus\\AppData\\Local\\Programs\\Python\\Python311\\python.exe";
 var TRANSCRIBE_PY = "d:\\caption project\\tools\\transcribe.py";
 var DICT_JSON     = "d:\\caption project\\tools\\hinglish_dict.json";
@@ -50,10 +50,10 @@ var JSON_AC = (function () {
             if      (ch === '"')  { out += '\\"'; }
             else if (ch === '\\') { out += '\\\\'; }
             else if (ch === '\b') { out += '\\b'; }
-            else if (ch === '\t') { out += '\\t'; }
-            else if (ch === '\n') { out += '\\n'; }
             else if (ch === '\f') { out += '\\f'; }
+            else if (ch === '\n') { out += '\\n'; }
             else if (ch === '\r') { out += '\\r'; }
+            else if (ch === '\t') { out += '\\t'; }
             else if (code < 32) {
                 hex = code.toString(16);
                 while (hex.length < 4) { hex = "0" + hex; }
@@ -122,8 +122,6 @@ var JSON_AC = (function () {
                     else if (e === 'n')  { out += '\n'; }
                     else if (e === 'r')  { out += '\r'; }
                     else if (e === 't')  { out += '\t'; }
-                    else if (e === 'b')  { out += '\b'; }
-                    else if (e === 'f')  { out += '\f'; }
                     else if (e === 'u')  {
                         out += String.fromCharCode(parseInt(src.substring(pos, pos + 4), 16));
                         pos += 4;
@@ -516,14 +514,14 @@ function findBestFontIndex(entries, candidates) {
 //  USER SETTINGS (Persistent defaults for font, size, karaoke highlight color)
 // -----------------------------------------------------------------------------
 var KARAOKE_COLOR_PRESETS = [
-    { label: "Gold Yellow (#FFD700)", hex: "#FFD700" },
-    { label: "Cyan (#00FFFF)",        hex: "#00FFFF" },
-    { label: "Neon Green (#39FF14)",  hex: "#39FF14" },
-    { label: "Orange (#FF8C00)",      hex: "#FF8C00" },
-    { label: "Magenta (#FF00FF)",     hex: "#FF00FF" },
-    { label: "Red (#FF3333)",         hex: "#FF3333" },
-    { label: "White (#FFFFFF)",       hex: "#FFFFFF" },
-    { label: "Custom Hex",            hex: ""        }
+    { label: "Gold Yellow", hex: "#FFD700" },
+    { label: "Cyan",        hex: "#00FFFF" },
+    { label: "Neon Green",  hex: "#39FF14" },
+    { label: "Orange",      hex: "#FF8C00" },
+    { label: "Magenta",     hex: "#FF00FF" },
+    { label: "Red",         hex: "#FF3333" },
+    { label: "White",       hex: "#FFFFFF" },
+    { label: "Custom Hex",  hex: ""        }
 ];
 
 var GENERATION_MODES = [
@@ -554,10 +552,10 @@ function getDefaultUserSettings() {
         strokeHex:         "#000000",
         neverRepeatColor:  true,
         stripPunct:        true,
-        useControllerNull: true,
         resAwareScaling:   true,
         karaokeHex:        "#FFD700",
-        extraPrompt:       ""
+        extraPrompt:       "",
+        dictPath:          DICT_JSON
     };
 }
 
@@ -621,10 +619,10 @@ function loadUserSettings() {
                 if (typeof parsed.strokeEnabled === "boolean")     { def.strokeEnabled     = parsed.strokeEnabled; }
                 if (typeof parsed.neverRepeatColor === "boolean")  { def.neverRepeatColor  = parsed.neverRepeatColor; }
                 if (typeof parsed.stripPunct === "boolean")        { def.stripPunct        = parsed.stripPunct; }
-                if (typeof parsed.useControllerNull === "boolean") { def.useControllerNull = parsed.useControllerNull; }
                 if (typeof parsed.resAwareScaling === "boolean")   { def.resAwareScaling   = parsed.resAwareScaling; }
                 if (typeof parsed.karaokeHex === "string")         { def.karaokeHex        = normalizeHexColor(parsed.karaokeHex, "#FFD700"); }
                 if (typeof parsed.strokeHex === "string")          { def.strokeHex         = normalizeHexColor(parsed.strokeHex, "#000000"); }
+                if (typeof parsed.dictPath === "string" && trimStr(parsed.dictPath)) { def.dictPath = trimStr(parsed.dictPath); }
             }
         }
     } catch (e) {}
@@ -642,6 +640,127 @@ function saveUserSettings(settingsObj) {
         }
     } catch (e) {}
     return false;
+}
+
+function getActiveDictPath(settingsObj) {
+    var p = (settingsObj && typeof settingsObj.dictPath === "string") ? trimStr(settingsObj.dictPath) : "";
+    return p || DICT_JSON;
+}
+
+function countDictEntries(reps) {
+    var n = 0;
+    if (!reps) { return 0; }
+    for (var k in reps) {
+        if (Object.prototype.hasOwnProperty.call(reps, k)) { n++; }
+    }
+    return n;
+}
+
+function sortedDictKeys(reps, filterStr) {
+    var out = [];
+    if (!reps) { return out; }
+    var q = trimStr(filterStr || "").toLowerCase();
+    for (var k in reps) {
+        if (!Object.prototype.hasOwnProperty.call(reps, k)) { continue; }
+        var val = String(reps[k] || "");
+        if (!q || k.toLowerCase().indexOf(q) >= 0 || val.toLowerCase().indexOf(q) >= 0) {
+            out.push(k);
+        }
+    }
+    out.sort();
+    return out;
+}
+
+function loadHinglishDict(filePath) {
+    var p = trimStr(filePath) || DICT_JSON;
+    var res = {
+        ok: false,
+        exists: false,
+        path: p,
+        comment: "Editable Hinglish prompt hints and post-processing word fixes for transcribe.py",
+        initial_prompt: "",
+        replacements: {},
+        error: ""
+    };
+    try {
+        var f = new File(p);
+        if (!f.exists) {
+            res.error = "File not found: " + p;
+            return res;
+        }
+        res.exists = true;
+        f.encoding = "UTF-8";
+        if (!f.open("r")) {
+            res.error = "Could not open file for reading.";
+            return res;
+        }
+        var raw = f.read();
+        f.close();
+        var parsed = trimStr(raw) ? JSON_AC.parse(raw) : {};
+        if (!parsed || typeof parsed !== "object") { parsed = {}; }
+        if (typeof parsed._comment === "string" && trimStr(parsed._comment)) { res.comment = parsed._comment; }
+        if (typeof parsed.initial_prompt === "string") { res.initial_prompt = trimStr(parsed.initial_prompt); }
+        var rawRep = parsed.replacements;
+        if (rawRep && typeof rawRep === "object") {
+            for (var k in rawRep) {
+                if (!Object.prototype.hasOwnProperty.call(rawRep, k)) { continue; }
+                var ks = trimStr(k).toLowerCase();
+                var vs = trimStr(rawRep[k]);
+                if (ks && vs) { res.replacements[ks] = vs; }
+            }
+        }
+        res.ok = true;
+    } catch (e) {
+        res.error = e.message || String(e);
+    }
+    return res;
+}
+
+function saveHinglishDict(filePath, dictData) {
+    var p = trimStr(filePath) || DICT_JSON;
+    try {
+        var f = new File(p);
+        if (f.parent && !f.parent.exists) { try { f.parent.create(); } catch (e0) {} }
+        var keys = sortedDictKeys(dictData.replacements, "");
+        var repLines = [];
+        for (var i = 0; i < keys.length; i++) {
+            var k = keys[i];
+            repLines.push("    " + JSON_AC.stringify(k) + ": " + JSON_AC.stringify(String(dictData.replacements[k])));
+        }
+        var commentStr = trimStr(dictData.comment) || "Editable Hinglish prompt hints and post-processing word fixes for transcribe.py";
+        var promptStr = trimStr(dictData.initial_prompt || "");
+        var jsonOut = "{\n" +
+            "  \"_comment\": " + JSON_AC.stringify(commentStr) + ",\n" +
+            "  \"initial_prompt\": " + JSON_AC.stringify(promptStr) + ",\n" +
+            "  \"replacements\": {\n" +
+            (repLines.length ? (repLines.join(",\n") + "\n") : "") +
+            "  }\n" +
+            "}\n";
+        f.encoding = "UTF-8";
+        if (f.open("w")) {
+            f.write(jsonOut);
+            f.close();
+            return { ok: true, count: keys.length, path: p };
+        }
+        return { ok: false, err: "Could not open file for writing: " + p };
+    } catch (e) {
+        return { ok: false, err: e.message || String(e) };
+    }
+}
+
+function clearCachedTranscripts() {
+    var removed = 0;
+    try {
+        var dir = new Folder(getWorkDir());
+        var files = dir.getFiles();
+        for (var i = 0; i < files.length; i++) {
+            var fn = String(files[i].name || "");
+            if (fn.length > 11 && fn.substring(fn.length - 11) === ".words.json") {
+                try { if (files[i].remove()) { removed++; } } catch (e0) {}
+            }
+        }
+    } catch (e) {}
+    return removed;
 }
 
 // -----------------------------------------------------------------------------
@@ -1433,41 +1552,6 @@ function parseAcapMeta(layer) {
     return null;
 }
 
-function createControllerNull(comp, captionLayers, posY, cacheKey, topAnchorLayer, metrics) {
-    if (!captionLayers || captionLayers.length === 0) { return null; }
-    var minIn = captionLayers[0].inPoint;
-    var maxOut = captionLayers[0].outPoint;
-    for (var i = 1; i < captionLayers.length; i++) {
-        if (captionLayers[i].inPoint < minIn) { minIn = captionLayers[i].inPoint; }
-        if (captionLayers[i].outPoint > maxOut) { maxOut = captionLayers[i].outPoint; }
-    }
-
-    var ctrl = comp.layers.addNull();
-    ctrl.name = "ACAP_CTRL";
-    ctrl.label = 9;
-    try { if (cacheKey) { ctrl.comment = "ACAP_KEY:" + cacheKey; } } catch (e) {}
-    ctrl.inPoint = minIn;
-    ctrl.outPoint = maxOut;
-    var yPx = metrics ? metrics.yPx : (comp.height * posY);
-    try {
-        var cTf = ctrl.property("ADBE Transform Group");
-        cTf.property("ADBE Anchor Point").setValue([0, 0]);
-        cTf.property("ADBE Position").setValue([comp.width * 0.5, yPx]);
-    } catch (e) {}
-
-    if (topAnchorLayer) {
-        try { ctrl.moveBefore(topAnchorLayer); } catch (e) {}
-    }
-
-    for (var j = 0; j < captionLayers.length; j++) {
-        try {
-            captionLayers[j].parent = ctrl;
-            captionLayers[j].property("ADBE Transform Group").property("ADBE Position").setValue([0, 0]);
-        } catch (e) {}
-    }
-    return ctrl;
-}
-
 function clearPropKeyframes(prop, defaultVal) {
     try {
         while (prop.numKeys > 0) { prop.removeKey(prop.numKeys); }
@@ -1562,7 +1646,7 @@ function applyStylingToCaptionLayer(comp, layer, ld, style, idx, updatePosition)
     var layout = formatCaptionWordsLayout(ld.words);
     var metrics = computeResMetrics(comp, style, layout.rowCount);
 
-    var basePos = (layer.parent && layer.parent.name === "ACAP_CTRL") ? [0, 0] : [comp.width * 0.5, metrics.yPx];
+    var basePos = [comp.width * 0.5, metrics.yPx];
     var tf = layer.property("ADBE Transform Group");
     clearPropKeyframes(tf.property("ADBE Position"), updatePosition ? basePos : undefined);
     clearPropKeyframes(tf.property("ADBE Scale"), [100, 100]);
@@ -1851,16 +1935,12 @@ function isCaptionTextLayer(lyr) {
     try { return Boolean(lyr.property("ADBE Text Properties") && lyr.property("ADBE Text Properties").property("ADBE Text Document")); } catch (e) { return false; }
 }
 
-function restyleHybridGroups(comp, grpLayers, ctrlNull, style) {
+function restyleHybridGroups(comp, grpLayers, style) {
     var fps = comp.frameRate || 30;
     var offSec = Number(style.word.offsetSec || 0);
-    var firstMetrics = computeResMetrics(comp, style, style.line.maxLines || 1);
 
     app.beginUndoGroup("AutoCaption Re-style Hybrid");
     try {
-        if (ctrlNull) {
-            try { ctrlNull.property("ADBE Transform Group").property("ADBE Position").setValue([comp.width * 0.5, firstMetrics.yPx]); } catch (e) {}
-        }
         for (var gi = 0; gi < grpLayers.length; gi++) {
             var grp = grpLayers[gi];
             var gMeta = parseAcapMeta(grp);
@@ -1908,9 +1988,7 @@ function restyleHybridGroups(comp, grpLayers, ctrlNull, style) {
             var prepGrp = prepareWords(rawWordsForGrp, style.word);
             var metrics = computeResMetrics(comp, style, rowCount);
             try {
-                grp.property("ADBE Transform Group").property("ADBE Position").setValue(
-                    (ctrlNull && grp.parent === ctrlNull) ? [0, 0] : [comp.width * 0.5, metrics.yPx]
-                );
+                grp.property("ADBE Transform Group").property("ADBE Position").setValue([comp.width * 0.5, metrics.yPx]);
             } catch (e3) {}
 
             var wordEntries = [];
@@ -1954,28 +2032,21 @@ function restyleHybridGroups(comp, grpLayers, ctrlNull, style) {
 function restyleExistingACAPLayers(comp, style) {
     var targets = [];
     var grpLayers = [];
-    var ctrlNull = null;
     for (var i = 1; i <= comp.numLayers; i++) {
         var lyr = comp.layer(i);
-        if (lyr.name === "ACAP_CTRL") { ctrlNull = lyr; }
-        else if (lyr.name.indexOf("ACAP_GRP_") === 0) { grpLayers.push(lyr); }
+        if (lyr.name.indexOf("ACAP_GRP_") === 0) { grpLayers.push(lyr); }
         else if (isCaptionTextLayer(lyr)) { targets.push(lyr); }
     }
     if (grpLayers.length > 0) {
-        return restyleHybridGroups(comp, grpLayers, ctrlNull, style);
+        return restyleHybridGroups(comp, grpLayers, style);
     }
     if (targets.length === 0) { return 0; }
 
     var fps = comp.frameRate || 30;
-    var firstMetrics = computeResMetrics(comp, style, style.line.maxLines || 1);
     var offSec = Number(style.word.offsetSec || 0);
 
     app.beginUndoGroup("AutoCaption Re-style");
     try {
-        if (ctrlNull) {
-            try { ctrlNull.property("ADBE Transform Group").property("ADBE Position").setValue([comp.width * 0.5, firstMetrics.yPx]); } catch (e) {}
-        }
-
         for (var k = 0; k < targets.length; k++) {
             var capLyr = targets[k];
             var meta = parseAcapMeta(capLyr);
@@ -2085,78 +2156,73 @@ function generateForTargets(comp, targetSpec, rawWords, style, cacheKey, onProgr
     var wordsAll = prepareWords(rawWords, style.word);
 
     function emitBlock(ld, idx, anchorTarget, prevTail) {
-        if (isHybrid) {
-            var res = createHybridCaptionGroup(comp, ld, style, idx, anchorTarget, prevTail, cacheKey);
-            createdRoots.push(res.groupLayer);
-            return res.tailLayer;
+        app.beginUndoGroup("AutoCaption Block " + (idx + 1));
+        try {
+            if (isHybrid) {
+                var res = createHybridCaptionGroup(comp, ld, style, idx, anchorTarget, prevTail, cacheKey);
+                createdRoots.push(res.groupLayer);
+                return res.tailLayer;
+            }
+            var layer = createCaptionLayer(comp, ld, style, idx, anchorTarget, prevTail, cacheKey);
+            createdRoots.push(layer);
+            return layer;
+        } finally {
+            app.endUndoGroup();
         }
-        var layer = createCaptionLayer(comp, ld, style, idx, anchorTarget, prevTail, cacheKey);
-        createdRoots.push(layer);
-        return layer;
     }
 
-    app.beginUndoGroup("AutoCaption Generate");
-    try {
-        clearACAPLayers(comp, cacheKey, false);
+    clearACAPLayers(comp, cacheKey, false);
 
-        if (targetSpec.kind === "batch" && targetSpec.layers && targetSpec.layers.length > 0) {
-            var sortedTargets = targetSpec.layers.slice().sort(function (a, b) { return a.index - b.index; });
-            var globalIdx = 0;
-            for (var bi = 0; bi < sortedTargets.length; bi++) {
-                var targetLyr = sortedTargets[bi];
-                var lStart = Math.max(0, targetLyr.inPoint);
-                var lEnd   = Math.min(comp.duration, targetLyr.outPoint);
-                var sliceWords = [];
-                for (var wi = 0; wi < wordsAll.length; wi++) {
-                    var w = wordsAll[wi];
-                    var mid = (w.start + w.end) * 0.5;
-                    if (mid >= lStart - 0.05 && mid <= lEnd + 0.05) {
-                        sliceWords.push({
-                            word: w.word,
-                            start: Math.max(lStart, w.start),
-                            end: Math.min(lEnd, Math.max(lStart + 0.05, w.end)),
-                            rawStart: w.rawStart,
-                            rawEnd: w.rawEnd,
-                            color_rgb: w.color_rgb
-                        });
-                    }
-                }
-                if (sliceWords.length === 0) { continue; }
-                var bLines = groupLines(sliceWords, style.line, singleWordGrouping);
-                var batchTail = null;
-                for (var bli = 0; bli < bLines.length; bli++) {
-                    batchTail = emitBlock(bLines[bli], globalIdx++, (bli === 0 ? targetLyr : null), batchTail);
+    if (targetSpec.kind === "batch" && targetSpec.layers && targetSpec.layers.length > 0) {
+        var sortedTargets = targetSpec.layers.slice().sort(function (a, b) { return a.index - b.index; });
+        var globalIdx = 0;
+        for (var bi = 0; bi < sortedTargets.length; bi++) {
+            var targetLyr = sortedTargets[bi];
+            var lStart = Math.max(0, targetLyr.inPoint);
+            var lEnd   = Math.min(comp.duration, targetLyr.outPoint);
+            var sliceWords = [];
+            for (var wi = 0; wi < wordsAll.length; wi++) {
+                var w = wordsAll[wi];
+                var mid = (w.start + w.end) * 0.5;
+                if (mid >= lStart - 0.05 && mid <= lEnd + 0.05) {
+                    sliceWords.push({
+                        word: w.word,
+                        start: Math.max(lStart, w.start),
+                        end: Math.min(lEnd, Math.max(lStart + 0.05, w.end)),
+                        rawStart: w.rawStart,
+                        rawEnd: w.rawEnd,
+                        color_rgb: w.color_rgb
+                    });
                 }
             }
-            if (onProgress) { onProgress(createdRoots.length, Math.max(1, createdRoots.length)); }
-        } else {
-            var singleTarget = (targetSpec.kind === "layer") ? targetSpec.layer : null;
-            var filteredWords = wordsAll;
-            if (targetSpec.kind === "work_area") {
-                var wa0 = Math.max(0, comp.workAreaStart);
-                var wa1 = Math.min(comp.duration, wa0 + comp.workAreaDuration);
-                filteredWords = [];
-                for (var wai = 0; wai < wordsAll.length; wai++) {
-                    var ww = wordsAll[wai];
-                    var wMid = (ww.start + ww.end) * 0.5;
-                    if (wMid >= wa0 - 0.05 && wMid <= wa1 + 0.05) { filteredWords.push(ww); }
-                }
-            }
-            var lines = groupLines(filteredWords, style.line, singleWordGrouping);
-            var prevTail = null;
-            for (var i = 0; i < lines.length; i++) {
-                if (onProgress) { onProgress(i + 1, lines.length); }
-                prevTail = emitBlock(lines[i], i, (i === 0 ? singleTarget : null), prevTail);
-                if (i % 6 === 0) { try { $.sleep(0); } catch (e) {} }
+            if (sliceWords.length === 0) { continue; }
+            var bLines = groupLines(sliceWords, style.line, singleWordGrouping);
+            var batchTail = null;
+            for (var bli = 0; bli < bLines.length; bli++) {
+                batchTail = emitBlock(bLines[bli], globalIdx++, (bli === 0 ? targetLyr : null), batchTail);
             }
         }
-
-        if (!style.plain && style.useControllerNull && createdRoots.length > 0) {
-            var ctrlMetrics = computeResMetrics(comp, style, style.line.maxLines || 1);
-            createControllerNull(comp, createdRoots, style.line.posY, cacheKey, createdRoots[0], ctrlMetrics);
+        if (onProgress) { onProgress(createdRoots.length, Math.max(1, createdRoots.length)); }
+    } else {
+        var singleTarget = (targetSpec.kind === "layer") ? targetSpec.layer : null;
+        var filteredWords = wordsAll;
+        if (targetSpec.kind === "work_area") {
+            var wa0 = Math.max(0, comp.workAreaStart);
+            var wa1 = Math.min(comp.duration, wa0 + comp.workAreaDuration);
+            filteredWords = [];
+            for (var wai = 0; wai < wordsAll.length; wai++) {
+                var ww = wordsAll[wai];
+                var wMid = (ww.start + ww.end) * 0.5;
+                if (wMid >= wa0 - 0.05 && wMid <= wa1 + 0.05) { filteredWords.push(ww); }
+            }
         }
-    } finally {
-        app.endUndoGroup();
+        var lines = groupLines(filteredWords, style.line, singleWordGrouping);
+        var prevTail = null;
+        for (var i = 0; i < lines.length; i++) {
+            if (onProgress) { onProgress(i + 1, lines.length); }
+            prevTail = emitBlock(lines[i], i, (i === 0 ? singleTarget : null), prevTail);
+            if (i % 6 === 0) { try { $.sleep(0); } catch (e) {} }
+        }
     }
     return createdRoots.length;
 }
@@ -2164,21 +2230,25 @@ function generateForTargets(comp, targetSpec, rawWords, style, cacheKey, onProgr
 function clearACAPLayers(comp, onlyCacheKey, includeGuide) {
     var removed = 0;
     var tag = onlyCacheKey ? ("ACAP_KEY:" + onlyCacheKey) : "";
+    var toRemove = [];
+    for (var i = comp.numLayers; i >= 1; i--) {
+        try {
+            var lyr = comp.layer(i);
+            if (lyr.name.indexOf("ACAP_") !== 0) { continue; }
+            if (!includeGuide && lyr.name === "ACAP_SAFE_GUIDE") { continue; }
+            if (onlyCacheKey) {
+                var meta = parseAcapMeta(lyr);
+                var keyHit = (meta && meta.cacheKey === onlyCacheKey) || (trimStr(lyr.comment) === tag);
+                if (!keyHit) { continue; }
+            }
+            toRemove.push(lyr);
+        } catch (e) {}
+    }
+    if (toRemove.length === 0) { return 0; }
     app.beginUndoGroup("AutoCaption Clear");
     try {
-        for (var i = comp.numLayers; i >= 1; i--) {
-            try {
-                var lyr = comp.layer(i);
-                if (lyr.name.indexOf("ACAP_") !== 0) { continue; }
-                if (!includeGuide && lyr.name === "ACAP_SAFE_GUIDE") { continue; }
-                if (onlyCacheKey) {
-                    var meta = parseAcapMeta(lyr);
-                    var keyHit = (meta && meta.cacheKey === onlyCacheKey) || (trimStr(lyr.comment) === tag);
-                    if (!keyHit) { continue; }
-                }
-                lyr.remove();
-                removed++;
-            } catch (e) {}
+        for (var ri = 0; ri < toRemove.length; ri++) {
+            try { toRemove[ri].remove(); removed++; } catch (e2) {}
         }
     } finally {
         app.endUndoGroup();
@@ -2187,7 +2257,7 @@ function clearACAPLayers(comp, onlyCacheKey, includeGuide) {
 }
 
 // -----------------------------------------------------------------------------
-//  ASYNC BACKGROUND RUNNER (VBS + scheduleTask — never freezes AE!)
+//  ASYNC BACKGROUND RUNNER (VBS + scheduleTask - never freezes AE!)
 // -----------------------------------------------------------------------------
 function stopActiveBackgroundTask() {
     if ($.global.__AC_TaskId !== undefined && $.global.__AC_TaskId !== null) {
@@ -2261,7 +2331,7 @@ function launchAsyncTranscription(jobObj, callbacks) {
     jf.write(JSON_AC.stringify(jobObj));
     jf.close();
 
-    // Write ASCII batch script (no UTF-8 BOM — cmd.exe chokes on BOM!)
+    // Write ASCII batch script (no UTF-8 BOM - cmd.exe chokes on BOM!)
     var batLines = [
         "@echo off",
         '"' + PYTHON_EXE + '" "' + TRANSCRIBE_PY + '" --job "' + jobPath + '" > "' + logPath + '" 2>&1',
@@ -2430,15 +2500,101 @@ function runPreflightChecks(modelName) {
 }
 
 // -----------------------------------------------------------------------------
-//  UI PANEL (CaptionPro-style clean layout)
+//  UI THEME + WIDGET KIT  (flat dark surfaces, one amber accent)
+// -----------------------------------------------------------------------------
+var THEME = {
+    app:      [0.078, 0.082, 0.094],   // #141518  panel background
+    card:     [0.118, 0.125, 0.145],   // #1E2025  cards + nav bar
+    cardAlt:  [0.153, 0.161, 0.184],   // #27292F  ghost / disabled buttons
+    field:    [0.184, 0.192, 0.216],   // #2F3137  inputs + inactive chips
+    track:    [0.216, 0.227, 0.255],   // #373A41  progress track
+    text:     [0.925, 0.933, 0.949],   // #ECEEF2  primary text
+    dim:      [0.640, 0.663, 0.702],   // #A3A9B3  labels
+    faint:    [0.475, 0.494, 0.533],   // #797E88  hints
+    accent:   [1.000, 0.773, 0.239],   // #FFC53D  brand accent
+    onAccent: [0.086, 0.090, 0.102],   // #16171A  text on accent
+    ok:       [0.290, 0.871, 0.502],   // #4ADE80
+    warn:     [1.000, 0.722, 0.239],   // #FFB83D
+    err:      [1.000, 0.447, 0.447]    // #FF7272
+};
+
+function uiFont(size, bold) {
+    var fam = "dialog";
+    try { if ($.os && String($.os).indexOf("Windows") !== -1) { fam = "Segoe UI"; } } catch (e) {}
+    try { return ScriptUI.newFont(fam, bold ? "BOLD" : "REGULAR", size); } catch (e1) {}
+    try { return ScriptUI.newFont("dialog", bold ? "BOLD" : "REGULAR", size); } catch (e2) {}
+    return null;
+}
+
+function setBg(ctrl, rgb) {
+    try {
+        var g = ctrl.graphics;
+        g.backgroundColor = g.newBrush(g.BrushType.SOLID_COLOR, [rgb[0], rgb[1], rgb[2], 1]);
+    } catch (e) {}
+}
+
+function setFg(ctrl, rgb) {
+    try {
+        var g = ctrl.graphics;
+        g.foregroundColor = g.newPen(g.PenType.SOLID_COLOR, [rgb[0], rgb[1], rgb[2]], 1);
+    } catch (e) {}
+}
+
+function setFont(ctrl, size, bold) {
+    try { var f = uiFont(size, bold); if (f) { ctrl.graphics.font = f; } } catch (e) {}
+}
+
+function styleLabel(ctrl, rgb, size, bold) {
+    setFg(ctrl, rgb);
+    setFont(ctrl, size, bold);
+}
+
+function styleField(ctrl, size) {
+    setBg(ctrl, THEME.field);
+    setFg(ctrl, THEME.text);
+    setFont(ctrl, size || 9, false);
+}
+
+function styleButton(btn, kind) {
+    var bg = THEME.field, fg = THEME.text, size = 9, bold = false;
+    if (kind === "primary")     { bg = THEME.accent;  fg = THEME.onAccent; size = 10; bold = true; }
+    else if (kind === "ghost")  { bg = THEME.cardAlt; fg = THEME.dim; }
+    else if (kind === "danger") { bg = THEME.cardAlt; fg = THEME.err; }
+    btn.__bg = bg;
+    btn.__fg = fg;
+    setBg(btn, bg);
+    setFg(btn, fg);
+    setFont(btn, size, bold);
+}
+
+function setButtonEnabled(btn, enabled) {
+    btn.enabled = Boolean(enabled);
+    if (btn.enabled) {
+        setBg(btn, btn.__bg || THEME.field);
+        setFg(btn, btn.__fg || THEME.text);
+    } else {
+        setBg(btn, THEME.cardAlt);
+        setFg(btn, THEME.faint);
+    }
+}
+
+function fitText(s, maxChars) {
+    s = String(s === undefined || s === null ? "" : s);
+    if (s.length <= maxChars) { return s; }
+    return s.substring(0, Math.max(1, maxChars - 3)) + "...";
+}
+
+// -----------------------------------------------------------------------------
+//  UI PANEL  (3 main tabs: Captions | Edit Text | Settings + persistent status bar)
 // -----------------------------------------------------------------------------
 function buildUI(root) {
     var isPanel = (root instanceof Panel);
     var w = isPanel ? root : new Window("palette", "AutoCaption v" + VERSION, undefined, { resizeable: true });
     w.orientation   = "column";
     w.alignChildren = ["fill", "top"];
-    w.spacing = 4;
-    w.margins = 7;
+    w.spacing       = 6;
+    w.margins       = 8;
+    try { setBg(w, THEME.app); } catch (e) {}
 
     var ST = {
         fonts: loadSystemFonts(),
@@ -2448,427 +2604,808 @@ function buildUI(root) {
         cachedWords: null,
         cachedKey: "",
         cachedPath: "",
-        editLayer: null,    // { comp, layer, baseWords, s, e, cacheKey }
-        preflightDone: false,
+        editLayer: null,    // { comp, layer, meta, cacheKey }
+        cudaProbe: null,    // last full CUDA probe result (null = not checked yet)
         lastProjectItems: -1,
         busy: false
     };
 
     var fontLabels = [];
     for (var fi = 0; fi < ST.fonts.length; fi++) { fontLabels.push(ST.fonts[fi].label); }
+    var langLabels = [];
+    for (var li = 0; li < LANGUAGES.length; li++) { langLabels.push(LANGUAGES[li].label); }
+    var wModeLabels = [];
+    for (var wmi = 0; wmi < WORD_DISPLAY_MODES.length; wmi++) { wModeLabels.push(WORD_DISPLAY_MODES[wmi].label); }
+    var animLabels = [];
+    for (var ai = 0; ai < ANIM_STYLES.length; ai++) { animLabels.push(ANIM_STYLES[ai].label); }
+    var genModeLabels = [];
+    for (var gmi = 0; gmi < GENERATION_MODES.length; gmi++) { genModeLabels.push(GENERATION_MODES[gmi].label); }
+    var hybInLabels = [];
+    for (var hii = 0; hii < HYBRID_INPOINT_MODES.length; hii++) { hybInLabels.push(HYBRID_INPOINT_MODES[hii].label); }
+    var karLabels = [];
+    for (var ki = 0; ki < KARAOKE_COLOR_PRESETS.length; ki++) { karLabels.push(KARAOKE_COLOR_PRESETS[ki].label); }
 
-    // ---- HEADER + 3-TAB NAVIGATION ----
-    var hdr = w.add("group");
-    hdr.orientation = "row";
-    hdr.alignment   = ["fill", "top"];
-    hdr.alignChildren = ["left", "center"];
-    hdr.spacing = 3;
-    var lblTitle = hdr.add("statictext", undefined, "AUTO CAPTION v" + VERSION);
-    try { lblTitle.graphics.font = ScriptUI.newFont("dialog", "BOLD", 11); } catch (e) {}
+    // -------------------------------------------------------------------------
+    //  WIDGET KIT (closure helpers used by every screen)
+    // -------------------------------------------------------------------------
+    function addDropdown(parent, items) {
+        var dd = null;
+        try {
+            dd = parent.add("dropdownlist", undefined, items);
+        } catch (e) {
+            dd = parent.add("dropdownlist");
+            if (items && items.length) {
+                for (var i = 0; i < items.length; i++) { dd.add("item", String(items[i])); }
+            }
+        }
+        return dd;
+    }
+    function setStack(grp) {
+        // "stack" lets one screen show at a time; hidden screens already handle the fallback
+        try { grp.orientation = "stack"; } catch (e) { grp.orientation = "column"; }
+    }
+    function addRow(parent, label, labelW) {
+        var row = parent.add("group");
+        row.orientation   = "row";
+        row.alignment     = ["fill", "top"];
+        row.alignChildren = ["left", "center"];
+        row.spacing       = 6;
+        row.margins       = 0;
+        if (label) {
+            var l = row.add("statictext", undefined, label);
+            l.preferredSize.width = labelW || 56;
+            styleLabel(l, THEME.dim, 9, false);
+            row.labelCtl = l;
+        }
+        return row;
+    }
 
-    var navGroup = hdr.add("group");
-    navGroup.orientation = "row";
-    navGroup.alignment   = ["right", "center"];
-    navGroup.spacing     = 2;
-    var btnTabCaptions = navGroup.add("button", undefined, "Captions"); btnTabCaptions.preferredSize.width = 56;
-    var btnTabEdit     = navGroup.add("button", undefined, "Edit");     btnTabEdit.preferredSize.width     = 42;
-    var btnTabSettings = navGroup.add("button", undefined, "Settings"); btnTabSettings.preferredSize.width = 56;
+    function addCard(parent, stepNum, title) {
+        var card = parent.add("group");
+        card.orientation   = "column";
+        card.alignChildren = ["fill", "top"];
+        card.spacing       = 6;
+        card.margins       = [10, 8, 10, 9];
+        setBg(card, THEME.card);
 
-    // ---- STACKED SCREENS: CAPTIONS | EDIT TEXT | SETTINGS ----
+        var head = card.add("group");
+        head.orientation   = "row";
+        head.alignChildren = ["left", "center"];
+        head.spacing       = 7;
+        head.margins       = 0;
+
+        if (stepNum !== null && stepNum !== undefined) {
+            var badge = head.add("group");
+            badge.orientation = "row";
+            badge.margins     = [5, 1, 5, 1];
+            badge.spacing     = 0;
+            setBg(badge, THEME.accent);
+            var lblBadge = badge.add("statictext", undefined, String(stepNum));
+            styleLabel(lblBadge, THEME.onAccent, 8, true);
+        }
+        var lblCardTitle = head.add("statictext", undefined, title);
+        styleLabel(lblCardTitle, THEME.text, 9, true);
+
+        card.head = head;
+        return card;
+    }
+
+    function addChip(parent, label, initial, tip) {
+        var chip = parent.add("group");
+        chip.orientation = "row";
+        chip.margins     = [6, 3, 8, 3];
+        chip.spacing     = 0;
+        var cb = chip.add("checkbox", undefined, label);
+        cb.value      = Boolean(initial);
+        chip.value    = Boolean(initial);
+        chip.labelCtl = cb;
+        chip.onChange = null;
+        if (tip) { try { cb.helpTip = tip; chip.helpTip = tip; } catch (e) {} }
+
+        function paint() {
+            setBg(chip, THEME.field);
+            setFg(cb, chip.value ? THEME.text : THEME.dim);
+            setFont(cb, 9, chip.value);
+        }
+        cb.onClick = function () {
+            chip.value = Boolean(cb.value);
+            paint();
+            if (chip.onChange) { chip.onChange(chip.value); }
+        };
+        chip.setValue = function (v) { chip.value = Boolean(v); cb.value = chip.value; paint(); };
+        paint();
+        return chip;
+    }
+
+    function addSegmented(parent, defs, onPick) {
+        var bar = parent.add("group");
+        bar.orientation   = "row";
+        bar.alignment     = ["fill", "top"];
+        bar.alignChildren = ["left", "center"];
+        bar.margins       = [3, 3, 3, 3];
+        bar.spacing       = 4;
+        setBg(bar, THEME.card);
+
+        var ctl = {};
+        for (var i = 0; i < defs.length; i++) {
+            (function (key, label) {
+                var slot = bar.add("group");
+                slot.orientation   = "column";
+                slot.alignChildren = ["fill", "top"];
+                slot.spacing       = 1;
+                slot.margins       = 0;
+
+                var btn = slot.add("button", undefined, label);
+                btn.preferredSize.height = 22;
+                styleButton(btn, "ghost");
+                btn.onClick = function () { if (onPick) { onPick(key); } };
+
+                var ind = slot.add("panel", undefined, "");
+                ind.margins       = 0;
+                ind.preferredSize = [24, 3];
+                ind.alignment     = ["fill", "top"];
+                setBg(ind, THEME.card);
+
+                ctl[key] = { btn: btn, ind: ind };
+            }(defs[i].key, defs[i].label));
+        }
+        function paint(activeKey) {
+            for (var k in ctl) {
+                if (!Object.prototype.hasOwnProperty.call(ctl, k)) { continue; }
+                var act = (k === activeKey);
+                styleButton(ctl[k].btn, act ? "primary" : "ghost");
+                setBg(ctl[k].ind, act ? THEME.accent : THEME.card);
+            }
+        }
+        return { bar: bar, items: ctl, paint: paint };
+    }
+
+    function addStatusLine(parent, text) {
+        var row = parent.add("group");
+        row.orientation   = "row";
+        row.alignment     = ["fill", "top"];
+        row.alignChildren = ["left", "center"];
+        row.spacing       = 7;
+        row.margins       = 0;
+        var dot = row.add("panel", undefined, "");
+        dot.margins = 0;
+        dot.preferredSize = [8, 8];
+        setBg(dot, THEME.faint);
+        var lbl = row.add("statictext", undefined, text);
+        lbl.alignment = ["fill", "center"];
+        styleLabel(lbl, THEME.dim, 8, false);
+        lbl.__dot = dot;
+        return lbl;
+    }
+
+    function makeProgressBar(parent, barH) {
+        var wrap = parent.add("group");
+        wrap.orientation = "row";
+        wrap.alignment   = ["fill", "top"];
+        wrap.margins     = 0;
+        wrap.spacing     = 0;
+
+        var nativeBar = wrap.add("progressbar", undefined, 0, 100);
+        nativeBar.preferredSize = [240, barH];
+        nativeBar.alignment     = ["fill", "top"];
+        nativeBar.visible       = false;
+
+        var custom = wrap.add("group");
+        custom.alignment     = ["fill", "top"];
+        custom.preferredSize = [240, barH];
+        custom.margins       = 0;
+
+        var state = { value: 0, color: THEME.accent, drawn: false };
+
+        custom.onDraw = function () {
+            var g = this.graphics;
+            var sz = this.size;
+            if (!(sz.width > 0) || !(sz.height > 0)) { return; }
+            state.drawn = true;
+            try {
+                g.newPath();
+                g.rectPath(0, 0, sz.width, sz.height);
+                g.fillPath(g.newBrush(g.BrushType.SOLID_COLOR, THEME.track, 1));
+                var frac = Math.max(0, Math.min(1, state.value / 100));
+                if (frac > 0) {
+                    g.newPath();
+                    g.rectPath(0, 0, Math.max(2, Math.round(sz.width * frac)), sz.height);
+                    g.fillPath(g.newBrush(g.BrushType.SOLID_COLOR, state.color, 1));
+                }
+            } catch (e) {}
+        };
+
+        function redraw() { try { custom.notify("onDraw"); } catch (e) {} }
+
+        return {
+            wrap: wrap,
+            setValue: function (v) {
+                state.value = Math.max(0, Math.min(100, Number(v) || 0));
+                try { nativeBar.value = state.value; } catch (e) {}
+                redraw();
+            },
+            setColor: function (rgb) { state.color = rgb; redraw(); },
+            isCustomDrawn: function () { return state.drawn; },
+            useNativeFallback: function () {
+                custom.visible = false;
+                nativeBar.visible = true;
+            },
+            setHelpTip: function (t) { try { custom.helpTip = t; nativeBar.helpTip = t; } catch (e) {} }
+        };
+    }
+
+    // -------------------------------------------------------------------------
+    //  BRAND HEADER + MAIN NAVIGATION
+    // -------------------------------------------------------------------------
+    var header = w.add("group");
+    header.orientation   = "row";
+    header.alignment     = ["fill", "top"];
+    header.alignChildren = ["left", "center"];
+    header.spacing       = 8;
+    header.margins       = 0;
+
+    var logo = header.add("group");
+    logo.orientation = "row";
+    logo.margins     = [5, 3, 5, 3];
+    logo.spacing     = 0;
+    setBg(logo, THEME.accent);
+    var lblLogo = logo.add("statictext", undefined, "AC");
+    styleLabel(lblLogo, THEME.onAccent, 10, true);
+
+    var titleBox = header.add("group");
+    titleBox.orientation   = "column";
+    titleBox.alignChildren = ["left", "center"];
+    titleBox.spacing       = 0;
+    titleBox.margins       = 0;
+    var lblTitle = titleBox.add("statictext", undefined, "AUTO CAPTION v" + VERSION);
+    styleLabel(lblTitle, THEME.text, 11, true);
+    var lblTagline = titleBox.add("statictext", undefined, "AI word-level captions for After Effects");
+    styleLabel(lblTagline, THEME.faint, 8, false);
+
+    var mainNav = addSegmented(w, [
+        { key: "captions", label: "Captions"  },
+        { key: "edit",     label: "Edit Text" },
+        { key: "settings", label: "Settings"  }
+    ], function (key) {
+        if (key === "edit")     { try { loadSelectedLayerIntoEditor(); } catch (eEd) {} }
+        if (key === "settings") { try { syncSettingsToSettingsUI(); } catch (eSt) {} }
+        switchScreen(key);
+        if (key === "settings") { try { refreshPreflightUI(false); } catch (ePf) {} }
+    });
+
+    var btnHelp = mainNav.bar.add("button", undefined, "?");
+    btnHelp.alignment     = ["right", "center"];
+    btnHelp.preferredSize = [26, 20];
+    styleButton(btnHelp, "ghost");
+    btnHelp.helpTip = "How to use AutoCaption";
+
+    // -------------------------------------------------------------------------
+    //  STACKED SCREENS: CAPTIONS | EDIT TEXT | SETTINGS
+    // -------------------------------------------------------------------------
     var viewStack = w.add("group");
-    viewStack.orientation   = "stack";
+    setStack(viewStack);
     viewStack.alignment     = ["fill", "fill"];
-    viewStack.alignChildren = ["fill", "top"];
+    viewStack.alignChildren = ["fill", "fill"];
+    viewStack.margins       = 0;
+    viewStack.spacing       = 0;
 
     var screenCaptions = viewStack.add("group");
     screenCaptions.orientation   = "column";
     screenCaptions.alignChildren = ["fill", "top"];
-    screenCaptions.spacing       = 4;
+    screenCaptions.alignment     = ["fill", "fill"];
+    screenCaptions.spacing       = 6;
+    screenCaptions.margins       = 0;
 
     var screenEdit = viewStack.add("group");
     screenEdit.orientation   = "column";
     screenEdit.alignChildren = ["fill", "top"];
-    screenEdit.spacing       = 5;
+    screenEdit.alignment     = ["fill", "fill"];
+    screenEdit.spacing       = 6;
+    screenEdit.margins       = 0;
     screenEdit.visible       = false;
 
     var screenSettings = viewStack.add("group");
     screenSettings.orientation   = "column";
     screenSettings.alignChildren = ["fill", "top"];
-    screenSettings.spacing       = 4;
+    screenSettings.alignment     = ["fill", "fill"];
+    screenSettings.spacing       = 6;
+    screenSettings.margins       = 0;
     screenSettings.visible       = false;
 
     // =========================================================================
-    //  SCREEN 1: CAPTIONS GENERATOR
+    //  SCREEN 1: CAPTIONS   (1 Source -> 2 Style -> 3 Generate)
     // =========================================================================
 
-    // ---- 1. SOURCE (COMP & LAYER) ----
-    var pSource = screenCaptions.add("panel", undefined, "1. Target Comp & Layer");
-    pSource.orientation   = "column";
-    pSource.alignChildren = ["fill", "top"];
-    pSource.spacing = 3;
-    pSource.margins = [6, 9, 6, 6];
+    // ---- 1. SOURCE ----
+    var cSource = addCard(screenCaptions, 1, "SOURCE");
 
-    var rowComp = pSource.add("group");
-    rowComp.orientation = "row";
-    rowComp.alignChildren = ["left", "center"];
-    rowComp.add("statictext", undefined, "Comp:").preferredSize.width = 42;
-    var ddComp = rowComp.add("dropdownlist", undefined, []);
+    var btnSafeGuide = cSource.head.add("button", undefined, "Safe Guide");
+    btnSafeGuide.alignment     = ["right", "center"];
+    btnSafeGuide.preferredSize = [74, 20];
+    styleButton(btnSafeGuide, "ghost");
+    btnSafeGuide.helpTip = "Toggle the non-rendering ACAP_SAFE_GUIDE overlay (Reels/Shorts UI zones)";
+
+    var rowComp = addRow(cSource, "Comp", 50);
+    var ddComp = addDropdown(rowComp, []);
     ddComp.alignment = ["fill", "center"];
+    styleField(ddComp);
     var btnSync = rowComp.add("button", undefined, "Sync");
-    btnSync.preferredSize.width = 48;
+    btnSync.preferredSize = [52, 24];
+    styleButton(btnSync, "secondary");
     btnSync.helpTip = "Detect active composition and selected timeline layer(s)";
 
-    var rowLayer = pSource.add("group");
-    rowLayer.orientation = "row";
-    rowLayer.alignChildren = ["left", "center"];
-    rowLayer.add("statictext", undefined, "Layer:").preferredSize.width = 42;
-    var ddLayer = rowLayer.add("dropdownlist", undefined, []);
+    var rowLayer = addRow(cSource, "Layer", 50);
+    var ddLayer = addDropdown(rowLayer, []);
     ddLayer.alignment = ["fill", "center"];
+    styleField(ddLayer);
+    ddLayer.helpTip = "Where captions are placed and which audio is transcribed";
 
-    var lblSourceInfo = pSource.add("statictext", undefined, "Open a comp or select a layer, then click Sync.");
-    try { lblSourceInfo.graphics.foregroundColor = lblSourceInfo.graphics.newPen(lblSourceInfo.graphics.PenType.SOLID_COLOR, [0.7, 0.7, 0.7], 1); } catch (e) {}
+    var rowLang = addRow(cSource, "Speech", 50);
+    var ddLang = addDropdown(rowLang, langLabels);
+    ddLang.alignment = ["fill", "center"];
+    styleField(ddLang);
+    var ddModel = addDropdown(rowLang, MODEL_NAMES);
+    ddModel.preferredSize.width = 78;
+    styleField(ddModel);
+    ddModel.helpTip = "Whisper model size (bigger = slower, usually more accurate)";
 
-    var rowLang = pSource.add("group");
-    rowLang.orientation = "row";
-    rowLang.alignChildren = ["left", "center"];
-    rowLang.spacing = 5;
-    rowLang.add("statictext", undefined, "Language:");
-    var langLabels = [];
-    for (var li = 0; li < LANGUAGES.length; li++) { langLabels.push(LANGUAGES[li].label); }
-    var ddLang = rowLang.add("dropdownlist", undefined, langLabels);
-    ddLang.preferredSize.width = 126;
+    var lblSourceInfo = cSource.add("statictext", undefined, "Open a comp or select a layer, then click Sync.", { multiline: true });
+    lblSourceInfo.preferredSize = [260, 24];
+    styleLabel(lblSourceInfo, THEME.faint, 8, false);
 
-    rowLang.add("statictext", undefined, "Model:");
-    var ddModel = rowLang.add("dropdownlist", undefined, MODEL_NAMES);
-    ddModel.preferredSize.width = 70;
+    // ---- 2. STYLE ----
+    var cStyle = addCard(screenCaptions, 2, "STYLE");
 
-    // ---- 2. STYLE, WORDS & LINES ----
-    var pStyle = screenCaptions.add("panel", undefined, "2. Style & Layout");
-    pStyle.orientation   = "column";
-    pStyle.alignChildren = ["fill", "top"];
-    pStyle.spacing = 3;
-    pStyle.margins = [6, 9, 6, 6];
-
-    var rowTpl = pStyle.add("group");
-    rowTpl.orientation = "row";
-    rowTpl.alignChildren = ["left", "center"];
-    rowTpl.add("statictext", undefined, "Template:").preferredSize.width = 56;
-    var ddTpl = rowTpl.add("dropdownlist", undefined, STYLE_KEYS);
+    var rowTpl = addRow(cStyle, "Template", 56);
+    var ddTpl = addDropdown(rowTpl, STYLE_KEYS);
     ddTpl.selection = 0;
     ddTpl.alignment = ["fill", "center"];
+    styleField(ddTpl);
+    ddTpl.helpTip = "Loads a ready-made look; every field below stays editable";
 
-    // Separate Words Options vs Lines Options
-    var pWords = pStyle.add("panel", undefined, "Words Options");
-    pWords.orientation   = "column";
-    pWords.alignChildren = ["fill", "top"];
-    pWords.spacing = 3;
-    pWords.margins = [5, 8, 5, 4];
-
-    var rowWMode = pWords.add("group");
-    rowWMode.orientation = "row";
-    rowWMode.alignChildren = ["left", "center"];
-    rowWMode.spacing = 4;
-    rowWMode.add("statictext", undefined, "Mode:").preferredSize.width = 38;
-    var wModeLabels = [];
-    for (var wmi = 0; wmi < WORD_DISPLAY_MODES.length; wmi++) { wModeLabels.push(WORD_DISPLAY_MODES[wmi].label); }
-    var ddWordMode = rowWMode.add("dropdownlist", undefined, wModeLabels);
+    var rowWMode = addRow(cStyle, "Words", 56);
+    var ddWordMode = addDropdown(rowWMode, wModeLabels);
     ddWordMode.selection = 0;
     ddWordMode.alignment = ["fill", "center"];
+    styleField(ddWordMode);
+    ddWordMode.helpTip = "How words appear on screen (reveal, karaoke, typewriter, and so on)";
 
-    var rowWAnim = pWords.add("group");
-    rowWAnim.orientation = "row";
-    rowWAnim.alignChildren = ["left", "center"];
-    rowWAnim.spacing = 4;
-    rowWAnim.add("statictext", undefined, "Anim:").preferredSize.width = 38;
-    var animLabels = [];
-    for (var ai = 0; ai < ANIM_STYLES.length; ai++) { animLabels.push(ANIM_STYLES[ai].label); }
-    var ddAnimStyle = rowWAnim.add("dropdownlist", undefined, animLabels);
+    var rowWAnim = addRow(cStyle, "Motion", 56);
+    var ddAnimStyle = addDropdown(rowWAnim, animLabels);
     ddAnimStyle.selection = 0;
     ddAnimStyle.alignment = ["fill", "center"];
-    rowWAnim.add("statictext", undefined, "Pop%:");
+    styleField(ddAnimStyle);
+    var lblPop = rowWAnim.add("statictext", undefined, "Pop %");
+    styleLabel(lblPop, THEME.dim, 9, false);
     var etPopScale = rowWAnim.add("edittext", undefined, "100");
-    etPopScale.preferredSize.width = 34;
+    etPopScale.preferredSize.width = 40;
+    styleField(etPopScale);
+    etPopScale.helpTip = "Start scale (%) for pop-style animations (100 = no pop)";
 
-    var rowWProps = pWords.add("group");
-    rowWProps.orientation = "row";
-    rowWProps.alignChildren = ["left", "center"];
-    rowWProps.spacing = 10;
-    var chkMultiColor = rowWProps.add("checkbox", undefined, "Multi-Clr"); chkMultiColor.value = true;
-    var chkCaps       = rowWProps.add("checkbox", undefined, "CAPS");      chkCaps.value       = true;
-
-    var pLines = pStyle.add("panel", undefined, "Lines Options");
-    pLines.orientation   = "column";
-    pLines.alignChildren = ["fill", "top"];
-    pLines.spacing = 3;
-    pLines.margins = [5, 8, 5, 4];
-
-    var rowL1 = pLines.add("group");
-    rowL1.orientation = "row";
-    rowL1.alignChildren = ["left", "center"];
-    rowL1.spacing = 4;
-    rowL1.add("statictext", undefined, "Wds:");
-    var etWpl      = rowL1.add("edittext", undefined, "4");    etWpl.preferredSize.width = 28;
-    rowL1.add("statictext", undefined, "Chars:");
-    var etMaxChars = rowL1.add("edittext", undefined, "24");   etMaxChars.preferredSize.width = 30;
-    rowL1.add("statictext", undefined, "Size:");
-    var etSize     = rowL1.add("edittext", undefined, String((!isNaN(ST.settings.defaultSize) && ST.settings.defaultSize > 0) ? ST.settings.defaultSize : 85)); etSize.preferredSize.width = 34;
-    rowL1.add("statictext", undefined, "Nudge:");
-    var etNudgeMs  = rowL1.add("edittext", undefined, "0");    etNudgeMs.preferredSize.width = 36;
+    var rowL1 = addRow(cStyle, null);
+    rowL1.spacing = 5;
+    var lblWds = rowL1.add("statictext", undefined, "Wds");
+    styleLabel(lblWds, THEME.dim, 9, false);
+    var etWpl = rowL1.add("edittext", undefined, "4");
+    etWpl.preferredSize.width = 30;
+    styleField(etWpl);
+    etWpl.helpTip = "Maximum words per caption line";
+    var lblChars = rowL1.add("statictext", undefined, "Chars");
+    styleLabel(lblChars, THEME.dim, 9, false);
+    var etMaxChars = rowL1.add("edittext", undefined, "24");
+    etMaxChars.preferredSize.width = 34;
+    styleField(etMaxChars);
+    etMaxChars.helpTip = "Maximum characters per caption line";
+    var lblSize = rowL1.add("statictext", undefined, "Size");
+    styleLabel(lblSize, THEME.dim, 9, false);
+    var etSize = rowL1.add("edittext", undefined, String((!isNaN(ST.settings.defaultSize) && ST.settings.defaultSize > 0) ? ST.settings.defaultSize : 85));
+    etSize.preferredSize.width = 38;
+    styleField(etSize);
+    etSize.helpTip = "Font size at 1920px height (scales with composition when Res-Aware Scale is on)";
+    var lblNudge = rowL1.add("statictext", undefined, "Nudge");
+    styleLabel(lblNudge, THEME.dim, 9, false);
+    var etNudgeMs = rowL1.add("edittext", undefined, "0");
+    etNudgeMs.preferredSize.width = 42;
+    styleField(etNudgeMs);
     etNudgeMs.helpTip = "Per-run timing nudge in ms (e.g. -150 or +150), added to Settings Sync Offset";
 
-    var rowL2 = pLines.add("group");
-    rowL2.orientation = "row";
-    rowL2.alignChildren = ["left", "center"];
-    rowL2.spacing = 6;
-    var btnSafeGuide = rowL2.add("button", undefined, "Guide"); btnSafeGuide.preferredSize.width = 44;
-    btnSafeGuide.helpTip = "Toggle non-rendering ACAP_SAFE_GUIDE overlay layer";
-    var chkShadow   = rowL2.add("checkbox", undefined, "Shadow"); chkShadow.value = true;
-    var chkCache    = rowL2.add("checkbox", undefined, "Cache");  chkCache.value = true;
+    var rowChips = addRow(cStyle, null);
+    var chkMultiColor = addChip(rowChips, "Multi-Color", true, "Each word gets its own colour from the caption palette");
+    var chkCaps       = addChip(rowChips, "CAPS", true, "Convert caption text to UPPERCASE");
+    var chkShadow     = addChip(rowChips, "Shadow", true, "Add a soft drop shadow to the captions");
+    var chkCache      = addChip(rowChips, "Cache", true, "Re-use the last transcript for this comp/layer instead of re-running Whisper");
 
-    // ---- 3. GENERATE + PROGRESS ----
-    var pRun = screenCaptions.add("panel", undefined, "3. Generate");
-    pRun.orientation   = "column";
-    pRun.alignChildren = ["fill", "top"];
-    pRun.spacing = 3;
-    pRun.margins = [6, 9, 6, 6];
+    // ---- 3. GENERATE ----
+    var cRun = addCard(screenCaptions, 3, "GENERATE");
+    cRun.alignment = ["fill", "fill"];
 
-    var btnGenerate = pRun.add("button", undefined, "GENERATE CAPTIONS");
-    btnGenerate.preferredSize.height = 30;
+    var lblUndoHint = cRun.head.add("statictext", undefined, "Clear removes all captions");
+    lblUndoHint.alignment = ["right", "center"];
+    styleLabel(lblUndoHint, THEME.faint, 8, false);
 
-    var rowSecondary = pRun.add("group");
-    rowSecondary.orientation = "row";
-    rowSecondary.alignment   = ["fill", "top"];
-    rowSecondary.spacing     = 4;
+    var btnGenerate = cRun.add("button", undefined, "GENERATE CAPTIONS");
+    btnGenerate.preferredSize.height = 34;
+    styleButton(btnGenerate, "primary");
+
+    var rowSecondary = cRun.add("group");
+    rowSecondary.orientation   = "row";
+    rowSecondary.alignment     = ["fill", "top"];
+    rowSecondary.alignChildren = ["fill", "center"];
+    rowSecondary.spacing       = 6;
+    rowSecondary.margins       = 0;
+
     var btnRestyle = rowSecondary.add("button", undefined, "Re-style");
-    var btnClear   = rowSecondary.add("button", undefined, "Clear");
-    var btnCancel  = rowSecondary.add("button", undefined, "Cancel");
-    btnCancel.enabled = false;
-    var btnHelp    = rowSecondary.add("button", undefined, "?");
-    btnHelp.preferredSize.width = 24;
+    btnRestyle.preferredSize.height = 26;
+    styleButton(btnRestyle, "secondary");
+    btnRestyle.helpTip = "Apply the current Style settings to existing ACAP_* layers in place";
 
-    var lblStatus = pRun.add("statictext", undefined, "Ready.");
-    lblStatus.alignment = ["fill", "top"];
-    var pbar = pRun.add("progressbar", undefined, 0, 100);
-    pbar.preferredSize.height = 6;
+    var btnClear = rowSecondary.add("button", undefined, "Clear");
+    btnClear.preferredSize.height = 26;
+    styleButton(btnClear, "secondary");
+    btnClear.helpTip = "Remove all ACAP_* caption layers from the selected comp";
 
-    var txLog = pRun.add("edittext", undefined, "", { multiline: true, readonly: true, scrollable: true });
-    txLog.preferredSize.height = 36;
+    var btnCancel = rowSecondary.add("button", undefined, "Cancel");
+    btnCancel.preferredSize.height = 26;
+    styleButton(btnCancel, "danger");
+    btnCancel.helpTip = "Stop the running transcription";
+    setButtonEnabled(btnCancel, false);
+
+    var txLog = cRun.add("edittext", undefined, "", { multiline: true, readonly: true, scrollable: true });
+    txLog.preferredSize.height = 40;
+    txLog.alignment           = ["fill", "fill"];
+    styleField(txLog);
+    setFg(txLog, THEME.dim);
+    setFont(txLog, 8, false);
 
     // =========================================================================
-    //  SCREEN 2: EDIT LAYER TEXT (Selected TextLayer -> Edit -> Apply)
+    //  SCREEN 2: EDIT TEXT   (Selected Text Layer -> Load -> Edit -> Apply)
     // =========================================================================
-    var pEdit = screenEdit.add("panel", undefined, "Edit Selected Text Layer");
-    pEdit.orientation   = "column";
-    pEdit.alignChildren = ["fill", "top"];
-    pEdit.spacing = 5;
-    pEdit.margins = [6, 10, 6, 6];
+    var cEdit = addCard(screenEdit, null, "EDIT LAYER TEXT");
+    cEdit.alignment = ["fill", "fill"];
 
-    var lblEditHint = pEdit.add("statictext", undefined, "Select a text layer in Timeline, click Load, edit text (Enter = line break), then Apply & Regenerate:", { multiline: true });
-    lblEditHint.preferredSize.height = 28;
-    try { lblEditHint.graphics.foregroundColor = lblEditHint.graphics.newPen(lblEditHint.graphics.PenType.SOLID_COLOR, [0.75, 0.75, 0.75], 1); } catch (e) {}
+    var lblEditTarget = cEdit.add("statictext", undefined, "Layer: [None loaded]");
+    styleLabel(lblEditTarget, THEME.accent, 9, true);
 
-    var lblEditTarget = pEdit.add("statictext", undefined, "Layer: [None loaded]");
-    lblEditTarget.alignment = ["fill", "top"];
+    var lblEditHint = cEdit.add("statictext", undefined, "Select a text layer in the Timeline, click Load, edit the text (Enter = new line), then Apply & Regenerate.", { multiline: true });
+    lblEditHint.preferredSize = [260, 24];
+    styleLabel(lblEditHint, THEME.faint, 8, false);
 
-    var etEditTranscript = pEdit.add("edittext", undefined, "", { multiline: true, scrollable: true });
-    etEditTranscript.preferredSize.height = 240;
+    var etEditTranscript = cEdit.add("edittext", undefined, "", { multiline: true, scrollable: true });
+    etEditTranscript.preferredSize.height = 180;
+    etEditTranscript.alignment           = ["fill", "fill"];
+    styleField(etEditTranscript, 10);
 
-    var rowEditBtns = screenEdit.add("group");
-    rowEditBtns.orientation = "row";
-    rowEditBtns.alignment   = ["fill", "top"];
-    rowEditBtns.spacing     = 5;
-    var btnEditLoad  = rowEditBtns.add("button", undefined, "Load");
+    var rowEditBtns = cEdit.add("group");
+    rowEditBtns.orientation   = "row";
+    rowEditBtns.alignment     = ["fill", "top"];
+    rowEditBtns.alignChildren = ["left", "center"];
+    rowEditBtns.spacing       = 6;
+    rowEditBtns.margins       = 0;
+
+    var btnEditLoad = rowEditBtns.add("button", undefined, "Load");
+    btnEditLoad.preferredSize = [56, 28];
+    styleButton(btnEditLoad, "secondary");
+    btnEditLoad.helpTip = "Load the selected timeline text layer into the editor";
+
     var btnEditApply = rowEditBtns.add("button", undefined, "Apply & Regenerate");
-    var btnEditBack  = rowEditBtns.add("button", undefined, "Back");
+    btnEditApply.alignment          = ["fill", "center"];
+    btnEditApply.preferredSize.height = 28;
+    styleButton(btnEditApply, "primary");
+    btnEditApply.helpTip = "Write the edited text back to the layer and re-apply the current Style";
 
-    var lblEditStatus = screenEdit.add("statictext", undefined, "Select a timeline text layer and click Load.");
+    var btnEditBack = rowEditBtns.add("button", undefined, "Back");
+    btnEditBack.preferredSize = [52, 28];
+    styleButton(btnEditBack, "ghost");
+
+    var lblEditStatus = cEdit.add("statictext", undefined, "Select a timeline text layer and click Load.");
+    styleLabel(lblEditStatus, THEME.dim, 8, false);
 
     // =========================================================================
-    //  SCREEN 3: SETTINGS
+    //  SCREEN 3: SETTINGS   (Text & Color | Layout | Engine)
     // =========================================================================
-    var pDef = screenSettings.add("panel", undefined, "Defaults & Behavior");
-    pDef.orientation   = "column";
-    pDef.alignChildren = ["fill", "top"];
-    pDef.spacing = 4;
-    pDef.margins = [6, 9, 6, 5];
+    var settingsNav = addSegmented(screenSettings, [
+        { key: "text",   label: "Text & Color" },
+        { key: "layout", label: "Layout"       },
+        { key: "engine", label: "Engine"       }
+    ], function (key) { switchSettingsPage(key); });
 
-    var rowDefFont = pDef.add("group");
-    rowDefFont.orientation = "row";
-    rowDefFont.alignChildren = ["left", "center"];
-    rowDefFont.add("statictext", undefined, "Default Font:").preferredSize.width = 76;
-    var defFontItems = ["[Use Template Font]"].concat(fontLabels);
-    var ddDefFont = rowDefFont.add("dropdownlist", undefined, defFontItems);
+    var settingsStack = screenSettings.add("group");
+    setStack(settingsStack);
+    settingsStack.alignment     = ["fill", "fill"];
+    settingsStack.alignChildren = ["fill", "top"];
+    settingsStack.margins       = 0;
+    settingsStack.spacing       = 0;
+
+    var pageText = settingsStack.add("group");
+    pageText.orientation   = "column";
+    pageText.alignChildren = ["fill", "top"];
+    pageText.alignment     = ["fill", "fill"];
+    pageText.spacing       = 6;
+    pageText.margins       = 0;
+
+    var pageLayout = settingsStack.add("group");
+    pageLayout.orientation   = "column";
+    pageLayout.alignChildren = ["fill", "top"];
+    pageLayout.alignment     = ["fill", "fill"];
+    pageLayout.spacing       = 6;
+    pageLayout.margins       = 0;
+    pageLayout.visible       = false;
+
+    var pageEngine = settingsStack.add("group");
+    pageEngine.orientation   = "column";
+    pageEngine.alignChildren = ["fill", "top"];
+    pageEngine.alignment     = ["fill", "fill"];
+    pageEngine.spacing       = 6;
+    pageEngine.margins       = 0;
+    pageEngine.visible       = false;
+
+    // ---- PAGE: TEXT & COLOR ----
+    var cFonts = addCard(pageText, null, "FONTS");
+
+    var rowDefFont = addRow(cFonts, "Default", 56);
+    var ddDefFont = addDropdown(rowDefFont, ["[Use Template Font]"].concat(fontLabels));
     ddDefFont.alignment = ["fill", "center"];
+    styleField(ddDefFont);
+    ddDefFont.helpTip = "Overrides the font of every template (leave on template font to keep each template's own font)";
 
-    var rowDefHindiFont = pDef.add("group");
-    rowDefHindiFont.orientation = "row";
-    rowDefHindiFont.alignChildren = ["left", "center"];
-    rowDefHindiFont.add("statictext", undefined, "Hindi Font:").preferredSize.width = 76;
-    var hindiFontItems = ["[Auto Devanagari Font]"].concat(fontLabels);
-    var ddDefHindiFont = rowDefHindiFont.add("dropdownlist", undefined, hindiFontItems);
+    var rowDefHindiFont = addRow(cFonts, "Hindi", 56);
+    var ddDefHindiFont = addDropdown(rowDefHindiFont, ["[Auto Devanagari Font]"].concat(fontLabels));
     ddDefHindiFont.alignment = ["fill", "center"];
+    styleField(ddDefHindiFont);
+    ddDefHindiFont.helpTip = "Font used when captions contain Devanagari script";
 
-    var lblHindiFontNote = pDef.add("statictext", undefined, "Devanagari: checking...");
-    try { lblHindiFontNote.graphics.foregroundColor = lblHindiFontNote.graphics.newPen(lblHindiFontNote.graphics.PenType.SOLID_COLOR, [0.7, 0.8, 0.7], 1); } catch (e) {}
+    var lblHindiFontNote = cFonts.add("statictext", undefined, "Devanagari: checking...");
+    styleLabel(lblHindiFontNote, THEME.dim, 8, false);
 
-    var rowDefNum = pDef.add("group");
-    rowDefNum.orientation = "row";
-    rowDefNum.alignChildren = ["left", "center"];
-    rowDefNum.spacing = 4;
-    rowDefNum.add("statictext", undefined, "Size:");
-    var etDefSize = rowDefNum.add("edittext", undefined, String(ST.settings.defaultSize)); etDefSize.preferredSize.width = 32;
-    rowDefNum.add("statictext", undefined, "Gap:");
-    var etDefWordGap = rowDefNum.add("edittext", undefined, String(ST.settings.wordGap)); etDefWordGap.preferredSize.width = 30;
-    rowDefNum.add("statictext", undefined, "Lines:");
-    var ddDefMaxLines = rowDefNum.add("dropdownlist", undefined, ["1", "2", "3"]); ddDefMaxLines.preferredSize.width = 38;
-    rowDefNum.add("statictext", undefined, "Sync(ms):");
-    var etDefSyncMs = rowDefNum.add("edittext", undefined, String(ST.settings.syncOffsetMs)); etDefSyncMs.preferredSize.width = 40;
+    var cColors = addCard(pageText, null, "COLORS");
 
-    var rowDefLang = pDef.add("group");
-    rowDefLang.orientation = "row";
-    rowDefLang.alignChildren = ["left", "center"];
-    rowDefLang.spacing = 4;
-    rowDefLang.add("statictext", undefined, "Lang:");
-    var ddDefLang = rowDefLang.add("dropdownlist", undefined, langLabels);
-    ddDefLang.alignment = ["fill", "center"];
-    rowDefLang.add("statictext", undefined, "Model:");
-    var ddDefModel = rowDefLang.add("dropdownlist", undefined, MODEL_NAMES);
-    ddDefModel.preferredSize.width = 68;
+    var rowDefKar = addRow(cColors, "Karaoke", 56);
+    var ddDefKaraoke = addDropdown(rowDefKar, karLabels);
+    ddDefKaraoke.alignment = ["fill", "center"];
+    styleField(ddDefKaraoke);
+    ddDefKaraoke.helpTip = "Highlight colour for Karaoke Word Highlight mode";
+    var etDefKaraokeHex = rowDefKar.add("edittext", undefined, ST.settings.karaokeHex);
+    etDefKaraokeHex.preferredSize.width = 62;
+    styleField(etDefKaraokeHex);
+    var swatchPreview = rowDefKar.add("panel", undefined, "");
+    swatchPreview.margins = 0;
+    swatchPreview.preferredSize = [18, 18];
+    var btnPickColor = rowDefKar.add("button", undefined, "Pick");
+    btnPickColor.preferredSize = [40, 22];
+    styleButton(btnPickColor, "secondary");
 
-    var rowDefGenMode = pDef.add("group");
-    rowDefGenMode.orientation = "row";
-    rowDefGenMode.alignChildren = ["left", "center"];
-    rowDefGenMode.spacing = 4;
-    rowDefGenMode.add("statictext", undefined, "Engine:").preferredSize.width = 52;
-    var genModeLabels = [];
-    for (var gmi = 0; gmi < GENERATION_MODES.length; gmi++) { genModeLabels.push(GENERATION_MODES[gmi].label); }
-    var ddDefGenMode = rowDefGenMode.add("dropdownlist", undefined, genModeLabels);
-    ddDefGenMode.alignment = ["fill", "center"];
-    ddDefGenMode.helpTip = "Single Layer (Current) or Hybrid Mode (per-word layers inside timeline Caption Groups)";
+    var rowDefStroke = addRow(cColors, null);
+    var chkDefStroke = addChip(rowDefStroke, "Stroke", Boolean(ST.settings.strokeEnabled), "Add an outline to the caption text");
+    var lblStrokeW = rowDefStroke.add("statictext", undefined, "W");
+    styleLabel(lblStrokeW, THEME.dim, 9, false);
+    var etDefStrokeW = rowDefStroke.add("edittext", undefined, String(ST.settings.strokeWidth));
+    etDefStrokeW.preferredSize.width = 30;
+    styleField(etDefStrokeW);
+    etDefStrokeW.helpTip = "Stroke width in px";
+    var etDefStrokeHex = rowDefStroke.add("edittext", undefined, ST.settings.strokeHex);
+    etDefStrokeHex.preferredSize.width = 62;
+    styleField(etDefStrokeHex);
+    var btnPickStroke = rowDefStroke.add("button", undefined, "Pick");
+    btnPickStroke.preferredSize = [40, 22];
+    styleButton(btnPickStroke, "secondary");
 
-    var rowDefHybridIn = pDef.add("group");
-    rowDefHybridIn.orientation = "row";
-    rowDefHybridIn.alignChildren = ["left", "center"];
-    rowDefHybridIn.spacing = 4;
-    rowDefHybridIn.add("statictext", undefined, "InPoint Anim:").preferredSize.width = 76;
-    var hybInLabels = [];
-    for (var hii = 0; hii < HYBRID_INPOINT_MODES.length; hii++) { hybInLabels.push(HYBRID_INPOINT_MODES[hii].label); }
-    var ddDefHybridInPt = rowDefHybridIn.add("dropdownlist", undefined, hybInLabels);
-    ddDefHybridInPt.alignment = ["fill", "center"];
-    ddDefHybridInPt.helpTip = "Controls default word inPoint animation timing in Hybrid Mode";
+    var cPrompt = addCard(pageText, null, "PROMPT & DICTIONARY");
 
-    var rowDefPos = pDef.add("group");
-    rowDefPos.orientation = "row";
-    rowDefPos.alignChildren = ["left", "center"];
-    rowDefPos.spacing = 4;
-    rowDefPos.add("statictext", undefined, "Pos Y:").preferredSize.width = 52;
-    var etDefPosY = rowDefPos.add("edittext", undefined, String(ST.settings.defaultPosY));
-    etDefPosY.preferredSize.width = 44;
-    etDefPosY.helpTip = "Vertical caption position (0.0 = top, 1.0 = bottom; 0.78 = Shorts/Reels safe)";
-    var btnDefSafePos = rowDefPos.add("button", undefined, "Safe");
-    btnDefSafePos.preferredSize.width = 42;
-    btnDefSafePos.helpTip = "Snap Pos Y to Reels/Shorts safe zone (0.78)";
-
-    var rowDefStroke = pDef.add("group");
-    rowDefStroke.orientation = "row";
-    rowDefStroke.alignChildren = ["left", "center"];
-    rowDefStroke.spacing = 4;
-    var chkDefStroke = rowDefStroke.add("checkbox", undefined, "Stroke");
-    rowDefStroke.add("statictext", undefined, "W:");
-    var etDefStrokeW = rowDefStroke.add("edittext", undefined, String(ST.settings.strokeWidth)); etDefStrokeW.preferredSize.width = 28;
-    var etDefStrokeHex = rowDefStroke.add("edittext", undefined, ST.settings.strokeHex); etDefStrokeHex.preferredSize.width = 62;
-    var btnPickStroke = rowDefStroke.add("button", undefined, "Pick"); btnPickStroke.preferredSize.width = 40;
-
-    var rowDefKar = pDef.add("group");
-    rowDefKar.orientation = "row";
-    rowDefKar.alignChildren = ["left", "center"];
-    rowDefKar.spacing = 4;
-    rowDefKar.add("statictext", undefined, "Karaoke:").preferredSize.width = 52;
-    var karLabels = [];
-    for (var ki = 0; ki < KARAOKE_COLOR_PRESETS.length; ki++) { karLabels.push(KARAOKE_COLOR_PRESETS[ki].label); }
-    var ddDefKaraoke = rowDefKar.add("dropdownlist", undefined, karLabels); ddDefKaraoke.preferredSize.width = 100;
-    var etDefKaraokeHex = rowDefKar.add("edittext", undefined, ST.settings.karaokeHex); etDefKaraokeHex.preferredSize.width = 58;
-    var swatchPreview = rowDefKar.add("panel", undefined, ""); swatchPreview.preferredSize = [20, 18];
-    var btnPickColor = rowDefKar.add("button", undefined, "Pick"); btnPickColor.preferredSize.width = 38;
-
-    var rowDefPrompt = pDef.add("group");
-    rowDefPrompt.orientation = "row";
-    rowDefPrompt.alignChildren = ["left", "center"];
-    rowDefPrompt.spacing = 4;
-    rowDefPrompt.add("statictext", undefined, "Prompt:");
+    var rowDefPrompt = addRow(cPrompt, "Words", 56);
     var etDefPrompt = rowDefPrompt.add("edittext", undefined, ST.settings.extraPrompt);
     etDefPrompt.alignment = ["fill", "center"];
+    styleField(etDefPrompt);
     etDefPrompt.helpTip = "Optional custom names/words passed to Whisper initial_prompt";
-    var btnOpenDict = rowDefPrompt.add("button", undefined, "Dict");
-    btnOpenDict.preferredSize.width = 40;
-    btnOpenDict.helpTip = "Open hinglish_dict.json to edit recurring Hinglish replacements";
+    var btnManageDict = rowDefPrompt.add("button", undefined, "Dict...");
+    btnManageDict.preferredSize = [48, 22];
+    styleButton(btnManageDict, "secondary");
+    btnManageDict.helpTip = "Open the in-panel Hinglish Dictionary Manager (add, edit, delete, search, browse)";
+    var btnOpenDict = rowDefPrompt.add("button", undefined, "File");
+    btnOpenDict.preferredSize = [36, 22];
+    styleButton(btnOpenDict, "ghost");
+    btnOpenDict.helpTip = "Open the raw dictionary JSON file externally";
 
-    var rowDefFlags1 = pDef.add("group");
-    rowDefFlags1.orientation = "row";
-    rowDefFlags1.spacing = 8;
-    var chkDefCtrlNull   = rowDefFlags1.add("checkbox", undefined, "Controller Null");
-    var chkDefNeverRep   = rowDefFlags1.add("checkbox", undefined, "No Repeat Color");
+    var rowQuickDict = addRow(cPrompt, "Quick Fix", 56);
+    var etQuickWrong = rowQuickDict.add("edittext", undefined, "");
+    etQuickWrong.alignment = ["fill", "center"];
+    styleField(etQuickWrong);
+    etQuickWrong.helpTip = "Misheard word (e.g. lishta)";
+    var lblArrow = rowQuickDict.add("statictext", undefined, "->");
+    styleLabel(lblArrow, THEME.dim, 9, true);
+    var etQuickRight = rowQuickDict.add("edittext", undefined, "");
+    etQuickRight.alignment = ["fill", "center"];
+    styleField(etQuickRight);
+    etQuickRight.helpTip = "Correct replacement (e.g. rishta)";
+    var btnQuickAddDict = rowQuickDict.add("button", undefined, "+ Add");
+    btnQuickAddDict.preferredSize = [46, 22];
+    styleButton(btnQuickAddDict, "secondary");
+    btnQuickAddDict.helpTip = "Save Wrong -> Correct rule into hinglish_dict.json right away";
 
-    var rowDefFlags2 = pDef.add("group");
-    rowDefFlags2.orientation = "row";
-    rowDefFlags2.spacing = 8;
-    var chkDefStripPunct = rowDefFlags2.add("checkbox", undefined, "Strip Punct");
-    var chkDefResScale   = rowDefFlags2.add("checkbox", undefined, "Res-Aware Scale");
+    var lblDictSummary = cPrompt.add("statictext", undefined, "Dictionary: checking...");
+    styleLabel(lblDictSummary, THEME.dim, 8, false);
 
-    var pPreflight = screenSettings.add("panel", undefined, "Pre-flight Status");
-    pPreflight.orientation   = "column";
-    pPreflight.alignChildren = ["fill", "top"];
-    pPreflight.spacing = 2;
-    pPreflight.margins = [6, 8, 6, 5];
+    // ---- PAGE: LAYOUT ----
+    var cLayout = addCard(pageLayout, null, "SIZE & POSITION");
 
-    var rowPfTop = pPreflight.add("group");
-    rowPfTop.orientation = "row";
-    rowPfTop.alignment   = ["fill", "top"];
-    var lblPfPython = rowPfTop.add("statictext", undefined, "Python: checking...");
-    lblPfPython.alignment = ["fill", "center"];
-    var btnRunPreflight = rowPfTop.add("button", undefined, "Check");
+    var rowDefNum = addRow(cLayout, "Size", 56);
+    var etDefSize = rowDefNum.add("edittext", undefined, String(ST.settings.defaultSize));
+    etDefSize.preferredSize.width = 36;
+    styleField(etDefSize);
+    etDefSize.helpTip = "Default caption font size (at 1920px height)";
+    var lblGap = rowDefNum.add("statictext", undefined, "Gap");
+    styleLabel(lblGap, THEME.dim, 9, false);
+    var etDefWordGap = rowDefNum.add("edittext", undefined, String(ST.settings.wordGap));
+    etDefWordGap.preferredSize.width = 36;
+    styleField(etDefWordGap);
+    etDefWordGap.helpTip = "Silence gap (seconds) that forces a new caption line";
+    var lblLines = rowDefNum.add("statictext", undefined, "Lines");
+    styleLabel(lblLines, THEME.dim, 9, false);
+    var ddDefMaxLines = addDropdown(rowDefNum, ["1", "2", "3"]);
+    ddDefMaxLines.preferredSize.width = 44;
+    styleField(ddDefMaxLines);
+    ddDefMaxLines.helpTip = "How many rows a caption block may stack";
+
+    var rowDefPos = addRow(cLayout, "Pos Y", 56);
+    var etDefPosY = rowDefPos.add("edittext", undefined, String(ST.settings.defaultPosY));
+    etDefPosY.preferredSize.width = 48;
+    styleField(etDefPosY);
+    etDefPosY.helpTip = "Vertical caption position (0.0 = top, 1.0 = bottom; 0.78 = Shorts/Reels safe)";
+    var btnDefSafePos = rowDefPos.add("button", undefined, "Safe");
+    btnDefSafePos.preferredSize = [44, 22];
+    styleButton(btnDefSafePos, "secondary");
+    btnDefSafePos.helpTip = "Snap Pos Y to the Reels/Shorts safe zone (0.78)";
+    var lblSync = rowDefPos.add("statictext", undefined, "Sync");
+    styleLabel(lblSync, THEME.dim, 9, false);
+    var etDefSyncMs = rowDefPos.add("edittext", undefined, String(ST.settings.syncOffsetMs));
+    etDefSyncMs.preferredSize.width = 46;
+    styleField(etDefSyncMs);
+    etDefSyncMs.helpTip = "Global timing offset in milliseconds (negative = earlier, positive = later)";
+    var lblMs = rowDefPos.add("statictext", undefined, "ms");
+    styleLabel(lblMs, THEME.faint, 8, false);
+
+    var cBehave = addCard(pageLayout, null, "BEHAVIOUR");
+
+    var rowDefFlags1 = addRow(cBehave, null);
+    var chkDefNeverRep   = addChip(rowDefFlags1, "No Repeat Color", Boolean(ST.settings.neverRepeatColor), "Never use the same colour for two neighbouring words");
+    var chkDefStripPunct = addChip(rowDefFlags1, "Strip Punct", Boolean(ST.settings.stripPunct), "Remove punctuation at the start/end of each word");
+
+    var rowDefFlags2 = addRow(cBehave, null);
+    var chkDefResScale   = addChip(rowDefFlags2, "Res-Aware Scale", Boolean(ST.settings.resAwareScaling), "Scale font, stroke and motion with composition height");
+
+    // ---- PAGE: ENGINE ----
+    var cEngine = addCard(pageEngine, null, "TRANSCRIPTION");
+
+    var rowDefLang = addRow(cEngine, "Speech", 56);
+    var ddDefLang = addDropdown(rowDefLang, langLabels);
+    ddDefLang.alignment = ["fill", "center"];
+    styleField(ddDefLang);
+    var ddDefModel = addDropdown(rowDefLang, MODEL_NAMES);
+    ddDefModel.preferredSize.width = 78;
+    styleField(ddDefModel);
+
+    var rowDefGenMode = addRow(cEngine, "Engine", 56);
+    var ddDefGenMode = addDropdown(rowDefGenMode, genModeLabels);
+    ddDefGenMode.alignment = ["fill", "center"];
+    styleField(ddDefGenMode);
+    ddDefGenMode.helpTip = "Single Layer (Current) or Hybrid Mode (per-word layers inside timeline Caption Groups)";
+
+    var rowDefHybridIn = addRow(cEngine, "In-Point", 56);
+    var ddDefHybridInPt = addDropdown(rowDefHybridIn, hybInLabels);
+    ddDefHybridInPt.alignment = ["fill", "center"];
+    styleField(ddDefHybridInPt);
+    ddDefHybridInPt.helpTip = "Controls default word inPoint animation timing in Hybrid Mode";
+
+    var cSystem = addCard(pageEngine, null, "SYSTEM");
+
+    var btnRunPreflight = cSystem.head.add("button", undefined, "Check");
+    btnRunPreflight.alignment     = ["right", "center"];
     btnRunPreflight.preferredSize = [48, 20];
+    styleButton(btnRunPreflight, "secondary");
+    btnRunPreflight.helpTip = "Re-run the Python / CUDA / model / project checks";
 
-    var lblPfCuda    = pPreflight.add("statictext", undefined, "CUDA GPU: checking...");
-    var lblPfModel   = pPreflight.add("statictext", undefined, "Model: checking...");
-    var lblPfProject = pPreflight.add("statictext", undefined, "Project: checking...");
+    var lblPfPython  = addStatusLine(cSystem, "Python: checking...");
+    var lblPfCuda    = addStatusLine(cSystem, "CUDA GPU: checking...");
+    var lblPfModel   = addStatusLine(cSystem, "Model: checking...");
+    var lblPfProject = addStatusLine(cSystem, "Project: checking...");
 
+    // ---- SETTINGS ACTIONS (always visible) ----
     var rowDefBtns = screenSettings.add("group");
-    rowDefBtns.orientation = "row";
-    rowDefBtns.alignment   = ["fill", "top"];
-    rowDefBtns.spacing     = 5;
-    var btnSaveSettings  = rowDefBtns.add("button", undefined, "Save Defaults"); btnSaveSettings.preferredSize.height = 26;
-    var btnResetSettings = rowDefBtns.add("button", undefined, "Reset");         btnResetSettings.preferredSize.height = 26;
-    var btnBackCaptions  = rowDefBtns.add("button", undefined, "Back");          btnBackCaptions.preferredSize.height = 26;
+    rowDefBtns.orientation   = "row";
+    rowDefBtns.alignment     = ["fill", "top"];
+    rowDefBtns.alignChildren = ["left", "center"];
+    rowDefBtns.spacing       = 6;
+    rowDefBtns.margins       = 0;
+
+    var btnSaveSettings = rowDefBtns.add("button", undefined, "Save Defaults");
+    btnSaveSettings.alignment            = ["fill", "center"];
+    btnSaveSettings.preferredSize.height = 28;
+    styleButton(btnSaveSettings, "primary");
+    btnSaveSettings.helpTip = "Save these defaults and apply them to the Captions tab";
+
+    var btnResetSettings = rowDefBtns.add("button", undefined, "Reset");
+    btnResetSettings.preferredSize = [56, 28];
+    styleButton(btnResetSettings, "secondary");
+
+    var btnBackCaptions = rowDefBtns.add("button", undefined, "Back");
+    btnBackCaptions.preferredSize = [52, 28];
+    styleButton(btnBackCaptions, "ghost");
 
     var lblSettingsStatus = screenSettings.add("statictext", undefined, "Settings apply across templates & persist locally.");
-    try { lblSettingsStatus.graphics.foregroundColor = lblSettingsStatus.graphics.newPen(lblSettingsStatus.graphics.PenType.SOLID_COLOR, [0.7, 0.7, 0.7], 1); } catch (e) {}
+    styleLabel(lblSettingsStatus, THEME.faint, 8, false);
+
+    // -------------------------------------------------------------------------
+    //  PERSISTENT STATUS BAR (visible on every tab)
+    // -------------------------------------------------------------------------
+    var footer = w.add("group");
+    footer.orientation   = "column";
+    footer.alignment     = ["fill", "bottom"];
+    footer.alignChildren = ["fill", "top"];
+    footer.spacing       = 4;
+    footer.margins       = [2, 0, 2, 0];
+
+    var statusRow = footer.add("group");
+    statusRow.orientation   = "row";
+    statusRow.alignment     = ["fill", "top"];
+    statusRow.alignChildren = ["left", "center"];
+    statusRow.spacing       = 6;
+    statusRow.margins       = 0;
+
+    var statusDot = statusRow.add("panel", undefined, "");
+    statusDot.margins       = 0;
+    statusDot.preferredSize = [8, 8];
+    setBg(statusDot, THEME.ok);
+
+    var lblStatus = statusRow.add("statictext", undefined, "Ready.");
+    lblStatus.alignment = ["fill", "center"];
+    styleLabel(lblStatus, THEME.ok, 8, false);
+
+    var lblEta = statusRow.add("statictext", undefined, "");
+    lblEta.alignment = ["right", "center"];
+    styleLabel(lblEta, THEME.dim, 8, false);
+
+    var lblPct = statusRow.add("statictext", undefined, "");
+    lblPct.alignment          = ["right", "center"];
+    lblPct.preferredSize.width = 30;
+    styleLabel(lblPct, THEME.text, 8, true);
+
+    var pb = makeProgressBar(footer, 6);
 
     // -------------------------------------------------------------------------
     //  UI HELPERS
     // -------------------------------------------------------------------------
     function safeLayout() {
+        try { settingsStack.layout.layout(true); } catch (e0) {}
+        try { viewStack.layout.layout(true); } catch (e1) {}
         try { w.layout.layout(true); } catch (e) {}
+        try { w.update(); } catch (e2) {}
     }
 
-    function setStatus(msg, colorRgb) {
-        lblStatus.text = msg;
-        try {
-            lblStatus.graphics.foregroundColor = lblStatus.graphics.newPen(
-                lblStatus.graphics.PenType.SOLID_COLOR,
-                colorRgb || [0.35, 0.95, 0.55],
-                1
-            );
-        } catch (e) {}
+    function setStatus(msg, colorRgb, etaStr) {
+        var col = colorRgb || THEME.ok;
+        var full = String(msg === undefined || msg === null ? "" : msg);
+        lblStatus.text = fitText(full, 44);
+        try { lblStatus.helpTip = full; } catch (e) {}
+        setFg(lblStatus, col);
+        setBg(statusDot, col);
+        lblEta.text = etaStr ? fitText(String(etaStr), 14) : "";
+    }
+
+    function setProgress(pct) {
+        var v = Math.max(0, Math.min(100, Math.round(Number(pct) || 0)));
+        pb.setColor(v >= 100 ? THEME.ok : THEME.accent);
+        pb.setValue(v);
+        lblPct.text = (v > 0) ? (v + "%") : "";
+        setFg(lblPct, v >= 100 ? THEME.ok : THEME.text);
     }
 
     function setBusy(isBusy) {
         ST.busy = isBusy;
-        btnGenerate.enabled = !isBusy;
-        btnRestyle.enabled  = !isBusy;
-        btnSync.enabled     = !isBusy;
-        btnClear.enabled    = !isBusy;
-        btnCancel.enabled   = isBusy;
+        setButtonEnabled(btnGenerate, !isBusy);
+        setButtonEnabled(btnRestyle, !isBusy);
+        setButtonEnabled(btnSync, !isBusy);
+        setButtonEnabled(btnClear, !isBusy);
+        setButtonEnabled(btnCancel, isBusy);
+        btnGenerate.text = isBusy ? "WORKING..." : "GENERATE CAPTIONS";
     }
 
     function getSelectedComp() {
@@ -3030,21 +3567,22 @@ function buildUI(root) {
         screenCaptions.visible = (tabName === "captions");
         screenEdit.visible     = (tabName === "edit");
         screenSettings.visible = (tabName === "settings");
-        btnTabCaptions.enabled = (tabName !== "captions");
-        btnTabEdit.enabled     = (tabName !== "edit");
-        btnTabSettings.enabled = (tabName !== "settings");
+        mainNav.paint(tabName);
+        safeLayout();
+    }
+
+    function switchSettingsPage(pageKey) {
+        pageText.visible   = (pageKey === "text");
+        pageLayout.visible = (pageKey === "layout");
+        pageEngine.visible = (pageKey === "engine");
+        settingsNav.paint(pageKey);
         safeLayout();
     }
 
     function updateSwatchColor(hex) {
         var norm = normalizeHexColor(hex, "#FFD700");
         var rgb = hexToRgbNorm(norm);
-        try {
-            swatchPreview.graphics.backgroundColor = swatchPreview.graphics.newBrush(
-                swatchPreview.graphics.BrushType.SOLID_COLOR,
-                [rgb[0], rgb[1], rgb[2], 1]
-            );
-        } catch (e) {}
+        setBg(swatchPreview, rgb);
     }
 
     function pickHexInto(hexEdit, onApplied) {
@@ -3067,15 +3605,13 @@ function buildUI(root) {
         }
     }
 
-    function setLabelTone(lbl, isOk, msg) {
-        lbl.text = msg;
-        try {
-            lbl.graphics.foregroundColor = lbl.graphics.newPen(
-                lbl.graphics.PenType.SOLID_COLOR,
-                isOk ? [0.35, 0.95, 0.55] : [1.0, 0.42, 0.42],
-                1
-            );
-        } catch (e) {}
+    function setLabelTone(lbl, isOk, msg, neutral) {
+        var full = String(msg === undefined || msg === null ? "" : msg);
+        lbl.text = fitText(full, 50);
+        try { lbl.helpTip = full; } catch (e) {}
+        var col = neutral ? THEME.faint : (isOk ? THEME.ok : THEME.err);
+        setFg(lbl, col);
+        if (lbl.__dot) { setBg(lbl.__dot, col); }
     }
 
     function updateHindiFontWarning() {
@@ -3094,23 +3630,39 @@ function buildUI(root) {
 
     function refreshPreflightUI(forceCudaProbe) {
         var mSel = MODEL_NAMES[ddDefModel.selection ? ddDefModel.selection.index : 3];
-        if (!forceCudaProbe && ST.preflightDone) {
-            var modOkFast = getHfModelCached(mSel);
-            setLabelTone(lblPfModel, modOkFast, "Model (" + mSel + "): " + (modOkFast ? "Cached offline" : "Not cached"));
-            var projOkFast = false, projNameFast = "";
-            try { if (app.project && app.project.file && app.project.file.exists) { projOkFast = true; projNameFast = app.project.file.name; } } catch (e) {}
-            setLabelTone(lblPfProject, projOkFast, projOkFast ? ("Project: Saved (" + projNameFast + ")") : "Project: Unsaved (press Ctrl+S)");
+
+        if (forceCudaProbe) {
+            // Full probe: starts Python once (can take a few seconds) -> only when Check is pressed
+            var res = runPreflightChecks(mSel);
+            ST.cudaProbe = res.cuda;
+            setLabelTone(lblPfPython,  res.python.ok,  res.python.text);
+            setLabelTone(lblPfCuda,    res.cuda.ok,    res.cuda.text);
+            setLabelTone(lblPfModel,   res.model.ok,   res.model.text);
+            setLabelTone(lblPfProject, res.project.ok, res.project.text);
+            safeLayout();
             return;
         }
-        var res = runPreflightChecks(mSel);
-        setLabelTone(lblPfPython,  res.python.ok,  res.python.text);
-        setLabelTone(lblPfCuda,    res.cuda.ok,    res.cuda.text);
-        setLabelTone(lblPfModel,   res.model.ok,   res.model.text);
-        setLabelTone(lblPfProject, res.project.ok, res.project.text);
-        ST.preflightDone = true;
-        safeLayout();
-    }
 
+        // Cheap checks only (no Python launch): script file, model cache folder, project file
+        var pyOk = false;
+        try { pyOk = (new File(PYTHON_EXE)).exists; } catch (e0) {}
+        setLabelTone(lblPfPython, pyOk, pyOk ? "Python: Found (Python311)" : "Python: Missing (" + PYTHON_EXE + ")");
+
+        if (ST.cudaProbe) {
+            setLabelTone(lblPfCuda, ST.cudaProbe.ok, ST.cudaProbe.text);
+        } else {
+            setLabelTone(lblPfCuda, false, "CUDA GPU: not checked (press Check)", true);
+        }
+
+        var modOk = getHfModelCached(mSel);
+        setLabelTone(lblPfModel, modOk, "Model (" + mSel + "): " + (modOk ? "Cached offline" : "Not cached (needs internet once)"));
+
+        var projOk = false, projName = "";
+        try {
+            if (app.project && app.project.file && app.project.file.exists) { projOk = true; projName = app.project.file.name; }
+        } catch (e2) {}
+        setLabelTone(lblPfProject, projOk, projOk ? ("Project: Saved (" + projName + ")") : "Project: Unsaved (press Ctrl+S)");
+    }
     function syncSettingsToSettingsUI() {
         var defFontIdx = 0;
         if (ST.settings.defaultFontPs) {
@@ -3149,7 +3701,7 @@ function buildUI(root) {
             if (HYBRID_INPOINT_MODES[hi3].id === ST.settings.hybridInPointMode) { ddDefHybridInPt.selection = ddDefHybridInPt.items[hi3]; break; }
         }
 
-        chkDefStroke.value   = Boolean(ST.settings.strokeEnabled);
+        chkDefStroke.setValue(Boolean(ST.settings.strokeEnabled));
         etDefStrokeW.text    = String(ST.settings.strokeWidth);
         etDefStrokeHex.text  = normalizeHexColor(ST.settings.strokeHex, "#000000");
 
@@ -3163,11 +3715,243 @@ function buildUI(root) {
         updateSwatchColor(normHex);
 
         etDefPrompt.text       = ST.settings.extraPrompt || "";
-        chkDefCtrlNull.value   = Boolean(ST.settings.useControllerNull);
-        chkDefNeverRep.value   = Boolean(ST.settings.neverRepeatColor);
-        chkDefStripPunct.value = Boolean(ST.settings.stripPunct);
-        chkDefResScale.value   = Boolean(ST.settings.resAwareScaling);
+        chkDefNeverRep.setValue(Boolean(ST.settings.neverRepeatColor));
+        chkDefStripPunct.setValue(Boolean(ST.settings.stripPunct));
+        chkDefResScale.setValue(Boolean(ST.settings.resAwareScaling));
+        refreshDictSummary();
         updateHindiFontWarning();
+    }
+
+    function refreshDictSummary() {
+        var dp = getActiveDictPath(ST.settings);
+        var info = loadHinglishDict(dp);
+        var fname = (new File(dp)).name || "hinglish_dict.json";
+        if (info.ok) {
+            var n = countDictEntries(info.replacements);
+            lblDictSummary.text = fitText(fname + " - " + n + " rule" + (n === 1 ? "" : "s") + (info.initial_prompt ? " (+hint)" : ""), 48);
+            setFg(lblDictSummary, THEME.dim);
+        } else {
+            lblDictSummary.text = fitText(fname + " - " + (info.exists ? "invalid JSON" : "missing file"), 48);
+            setFg(lblDictSummary, THEME.err);
+        }
+        try { lblDictSummary.helpTip = dp; } catch (e) {}
+    }
+
+    function openDictManagerDialog() {
+        var curPath = getActiveDictPath(ST.settings);
+        var curDict = loadHinglishDict(curPath);
+
+        var dlg = new Window("dialog", "Hinglish Dictionary Manager", undefined, { resizeable: true });
+        dlg.orientation   = "column";
+        dlg.alignChildren = ["fill", "top"];
+        dlg.spacing       = 7;
+        dlg.margins       = 10;
+        dlg.preferredSize = [430, 440];
+        setBg(dlg, THEME.app);
+
+        var cFile = addCard(dlg, null, "DICTIONARY FILE");
+        var rowPath = addRow(cFile, "File", 46);
+        var etDlgPath = rowPath.add("edittext", undefined, curPath);
+        etDlgPath.alignment = ["fill", "center"];
+        styleField(etDlgPath);
+        var btnDlgBrowse = rowPath.add("button", undefined, "Browse...");
+        btnDlgBrowse.preferredSize = [66, 22];
+        styleButton(btnDlgBrowse, "secondary");
+        var btnDlgReload = rowPath.add("button", undefined, "Reload");
+        btnDlgReload.preferredSize = [54, 22];
+        styleButton(btnDlgReload, "ghost");
+
+        var rowDlgHint = addRow(cFile, "Prompt", 46);
+        var etDlgPrompt = rowDlgHint.add("edittext", undefined, curDict.initial_prompt || "");
+        etDlgPrompt.alignment = ["fill", "center"];
+        styleField(etDlgPrompt);
+        etDlgPrompt.helpTip = "Optional initial_prompt saved inside the dictionary JSON";
+
+        var cRules = addCard(dlg, null, "REPLACEMENTS");
+        cRules.alignment = ["fill", "fill"];
+
+        var rowSearch = addRow(cRules, "Search", 46);
+        var etSearch = rowSearch.add("edittext", undefined, "");
+        etSearch.alignment = ["fill", "center"];
+        styleField(etSearch);
+        var lblRuleCount = rowSearch.add("statictext", undefined, "0 rules");
+        lblRuleCount.preferredSize.width = 66;
+        styleLabel(lblRuleCount, THEME.dim, 8, false);
+
+        var lbRules = cRules.add("listbox", undefined, [], {
+            numberOfColumns: 2,
+            showHeaders: true,
+            columnTitles: ["Wrong / Heard", "Replacement"],
+            columnWidths: [180, 180]
+        });
+        lbRules.alignment     = ["fill", "fill"];
+        lbRules.preferredSize = [390, 185];
+
+        var rowEditRule = addRow(cRules, "Rule", 46);
+        var etRuleWrong = rowEditRule.add("edittext", undefined, "");
+        etRuleWrong.alignment = ["fill", "center"];
+        styleField(etRuleWrong);
+        var lblDlgArrow = rowEditRule.add("statictext", undefined, "->");
+        styleLabel(lblDlgArrow, THEME.dim, 9, true);
+        var etRuleRight = rowEditRule.add("edittext", undefined, "");
+        etRuleRight.alignment = ["fill", "center"];
+        styleField(etRuleRight);
+
+        var rowRuleBtns = cRules.add("group");
+        rowRuleBtns.orientation   = "row";
+        rowRuleBtns.alignment     = ["fill", "top"];
+        rowRuleBtns.alignChildren = ["left", "center"];
+        rowRuleBtns.spacing       = 6;
+        var btnRuleAddUpd = rowRuleBtns.add("button", undefined, "Add / Update");
+        btnRuleAddUpd.preferredSize = [96, 24];
+        styleButton(btnRuleAddUpd, "secondary");
+        var btnRuleDel = rowRuleBtns.add("button", undefined, "Delete Selected");
+        btnRuleDel.preferredSize = [104, 24];
+        styleButton(btnRuleDel, "danger");
+        var btnDlgClearCache = rowRuleBtns.add("button", undefined, "Clear Cache");
+        btnDlgClearCache.preferredSize = [84, 24];
+        styleButton(btnDlgClearCache, "ghost");
+        btnDlgClearCache.helpTip = "Delete cached *.words.json transcripts so new dictionary rules run fresh";
+
+        var rowDlgFoot = dlg.add("group");
+        rowDlgFoot.orientation   = "row";
+        rowDlgFoot.alignment     = ["fill", "bottom"];
+        rowDlgFoot.alignChildren = ["left", "center"];
+        rowDlgFoot.spacing       = 6;
+        var btnDlgSave = rowDlgFoot.add("button", undefined, "Save Dictionary");
+        btnDlgSave.alignment            = ["fill", "center"];
+        btnDlgSave.preferredSize.height = 28;
+        styleButton(btnDlgSave, "primary");
+        var btnDlgOpenFile = rowDlgFoot.add("button", undefined, "Open JSON");
+        btnDlgOpenFile.preferredSize = [76, 28];
+        styleButton(btnDlgOpenFile, "ghost");
+        var btnDlgClose = rowDlgFoot.add("button", undefined, "Close");
+        btnDlgClose.preferredSize = [60, 28];
+        styleButton(btnDlgClose, "secondary");
+
+        var lblDlgStatus = dlg.add("statictext", undefined, curDict.ok ? "Loaded dictionary." : (curDict.error || "New dictionary will be created on save."));
+        styleLabel(lblDlgStatus, curDict.ok ? THEME.dim : THEME.warn, 8, false);
+
+        var shownKeys = [];
+        function rebuildRuleList(selectKey) {
+            lbRules.removeAll();
+            shownKeys = sortedDictKeys(curDict.replacements, etSearch.text);
+            var selIdx = -1;
+            for (var i = 0; i < shownKeys.length; i++) {
+                var k = shownKeys[i];
+                var it = lbRules.add("item", k);
+                try { if (it.subItems && it.subItems.length > 0) { it.subItems[0].text = String(curDict.replacements[k]); } } catch (eSub) {}
+                if (selectKey && k === selectKey) { selIdx = i; }
+            }
+            var tot = countDictEntries(curDict.replacements);
+            lblRuleCount.text = shownKeys.length === tot ? (tot + " rules") : (shownKeys.length + "/" + tot);
+            if (selIdx >= 0 && lbRules.items.length > selIdx) {
+                try { lbRules.selection = lbRules.items[selIdx]; } catch (eSel) {}
+            }
+        }
+
+        function loadFromPath(p) {
+            curPath = trimStr(p) || DICT_JSON;
+            etDlgPath.text = curPath;
+            curDict = loadHinglishDict(curPath);
+            etDlgPrompt.text = curDict.initial_prompt || "";
+            rebuildRuleList(null);
+            lblDlgStatus.text = curDict.ok ? ("Loaded " + countDictEntries(curDict.replacements) + " rules.") : (curDict.error || "Ready to create on save.");
+            setFg(lblDlgStatus, curDict.ok ? THEME.ok : THEME.warn);
+        }
+
+        lbRules.onChange = function () {
+            if (!lbRules.selection) { return; }
+            var idx = lbRules.selection.index;
+            if (idx >= 0 && idx < shownKeys.length) {
+                var k = shownKeys[idx];
+                etRuleWrong.text = k;
+                etRuleRight.text = String(curDict.replacements[k] || "");
+            }
+        };
+
+        etSearch.onChanging = function () { rebuildRuleList(null); };
+        etSearch.onChange   = function () { rebuildRuleList(null); };
+
+        btnRuleAddUpd.onClick = function () {
+            var wk = trimStr(etRuleWrong.text).toLowerCase();
+            var rv = trimStr(etRuleRight.text);
+            if (!wk || !rv) {
+                lblDlgStatus.text = "Enter both Wrong and Replacement words.";
+                setFg(lblDlgStatus, THEME.err);
+                return;
+            }
+            var existed = Object.prototype.hasOwnProperty.call(curDict.replacements, wk);
+            curDict.replacements[wk] = rv;
+            rebuildRuleList(wk);
+            lblDlgStatus.text = (existed ? "Updated" : "Added") + " '" + wk + "' -> '" + rv + "' (click Save Dictionary).";
+            setFg(lblDlgStatus, THEME.warn);
+        };
+
+        btnRuleDel.onClick = function () {
+            var wk = "";
+            if (lbRules.selection && lbRules.selection.index >= 0 && lbRules.selection.index < shownKeys.length) {
+                wk = shownKeys[lbRules.selection.index];
+            } else {
+                wk = trimStr(etRuleWrong.text).toLowerCase();
+            }
+            if (!wk || !Object.prototype.hasOwnProperty.call(curDict.replacements, wk)) {
+                lblDlgStatus.text = "Select a rule from the list to delete.";
+                setFg(lblDlgStatus, THEME.err);
+                return;
+            }
+            delete curDict.replacements[wk];
+            etRuleWrong.text = "";
+            etRuleRight.text = "";
+            rebuildRuleList(null);
+            lblDlgStatus.text = "Deleted '" + wk + "' (click Save Dictionary to persist).";
+            setFg(lblDlgStatus, THEME.warn);
+        };
+
+        btnDlgBrowse.onClick = function () {
+            var picked = null;
+            try { picked = File.openDialog("Select Hinglish Dictionary JSON", "*.json"); } catch (e) {}
+            if (picked) { loadFromPath(picked.fsName); }
+        };
+        btnDlgReload.onClick = function () { loadFromPath(etDlgPath.text); };
+
+        btnDlgClearCache.onClick = function () {
+            var cleared = clearCachedTranscripts();
+            ST.cachedWords = null; ST.cachedKey = ""; ST.cachedPath = "";
+            lblDlgStatus.text = "Cleared " + cleared + " cached transcript file(s).";
+            setFg(lblDlgStatus, THEME.ok);
+        };
+
+        btnDlgOpenFile.onClick = function () {
+            var df = new File(trimStr(etDlgPath.text) || DICT_JSON);
+            if (!df.exists) { lblDlgStatus.text = "File does not exist yet — click Save Dictionary first."; setFg(lblDlgStatus, THEME.err); return; }
+            try { df.execute(); } catch (e) { alert("Edit this file manually:\n" + df.fsName); }
+        };
+
+        btnDlgSave.onClick = function () {
+            curPath = trimStr(etDlgPath.text) || DICT_JSON;
+            curDict.initial_prompt = trimStr(etDlgPrompt.text);
+            var saved = saveHinglishDict(curPath, curDict);
+            if (saved.ok) {
+                ST.settings.dictPath = curPath;
+                saveUserSettings(ST.settings);
+                ST.cachedWords = null; ST.cachedKey = ""; ST.cachedPath = "";
+                refreshDictSummary();
+                lblDlgStatus.text = "Saved " + saved.count + " rules to " + (new File(curPath)).name + "!";
+                setFg(lblDlgStatus, THEME.ok);
+                setStatus("Saved dictionary (" + saved.count + " rules).");
+            } else {
+                lblDlgStatus.text = "Save failed: " + saved.err;
+                setFg(lblDlgStatus, THEME.err);
+            }
+        };
+
+        btnDlgClose.onClick = function () { dlg.close(); };
+
+        dlg.onResizing = dlg.onResize = function () { try { this.layout.resize(); } catch (e) {} };
+        rebuildRuleList(null);
+        dlg.center();
+        dlg.show();
     }
 
     function resolveFontForLanguageAndText(baseCandidates, langCode, sampleText) {
@@ -3208,14 +3992,14 @@ function buildUI(root) {
                 break;
             }
         }
-        etPopScale.text     = String(tpl.popS);
-        chkMultiColor.value = Boolean(tpl.multiColor);
-        chkCaps.value       = Boolean(tpl.caps);
+        etPopScale.text = String(tpl.popS);
+        chkMultiColor.setValue(Boolean(tpl.multiColor));
+        chkCaps.setValue(Boolean(tpl.caps));
 
-        etWpl.text          = String(tpl.wpl);
-        etMaxChars.text     = String(tpl.maxChars);
-        etSize.text         = String((!isNaN(ST.settings.defaultSize) && ST.settings.defaultSize > 0) ? ST.settings.defaultSize : 85);
-        chkShadow.value     = Boolean(tpl.shadow);
+        etWpl.text      = String(tpl.wpl);
+        etMaxChars.text = String(tpl.maxChars);
+        etSize.text     = String((!isNaN(ST.settings.defaultSize) && ST.settings.defaultSize > 0) ? ST.settings.defaultSize : 85);
+        chkShadow.setValue(Boolean(tpl.shadow));
 
         updateLineFieldStates();
         safeLayout();
@@ -3255,7 +4039,6 @@ function buildUI(root) {
             resolveFontForText: function (txt) {
                 return resolveFontForLanguageAndText(base.fontCandidates, langObj ? langObj.code : "hinglish", txt);
             },
-            useControllerNull: Boolean(ST.settings.useControllerNull),
             resAwareScaling:   Boolean(ST.settings.resAwareScaling),
             stroke: {
                 enabled:  Boolean(ST.settings.strokeEnabled),
@@ -3363,7 +4146,8 @@ function buildUI(root) {
             meta:     meta,
             cacheKey: meta ? meta.cacheKey : ""
         };
-        lblEditTarget.text = "Layer: " + lyr.name + " (" + lyr.inPoint.toFixed(2) + "s-" + lyr.outPoint.toFixed(2) + "s)";
+        lblEditTarget.text = fitText("Layer: " + lyr.name + " (" + lyr.inPoint.toFixed(2) + "s-" + lyr.outPoint.toFixed(2) + "s)", 52);
+        try { lblEditTarget.helpTip = lyr.name; } catch (e2) {}
         etEditTranscript.text = docTxt.replace(/\r\n|\r|\n/g, "\r\n");
         lblEditStatus.text = "Loaded text layer! Edit text & click Apply & Regenerate.";
         return true;
@@ -3394,7 +4178,6 @@ function buildUI(root) {
         }
 
         var style = readCurrentStyle();
-        var langObj = LANGUAGES[ddLang.selection ? ddLang.selection.index : 0];
         // Prepare styling without overwriting manual case/punct if user deliberately typed specific text, unless CAPS is on
         var prepared = prepareWords(builtWords, {
             caps:        style.word.caps,
@@ -3435,7 +4218,7 @@ function buildUI(root) {
                     tdEdit.setValue(dEdit);
                     lyr.comment = encodeAcapMeta(ctxEdit.cacheKey, [mergedWord], lyr.parent.inPoint, lyr.parent.outPoint);
                 } catch (e2) {}
-                restyleHybridGroups(comp, [lyr.parent], null, style);
+                restyleHybridGroups(comp, [lyr.parent], style);
             } else {
                 try { lyr.comment = encodeAcapMeta(ctxEdit.cacheKey, prepared, lyr.inPoint, lyr.outPoint); } catch (e3) {}
                 applyStylingToCaptionLayer(comp, lyr, { words: prepared, start: lyr.inPoint, end: lyr.outPoint }, style, 0, false);
@@ -3444,7 +4227,7 @@ function buildUI(root) {
             app.endUndoGroup();
         }
 
-        lblEditTarget.text = "Layer: " + lyr.name + " (" + lyr.inPoint.toFixed(2) + "s-" + lyr.outPoint.toFixed(2) + "s)";
+        lblEditTarget.text = fitText("Layer: " + lyr.name + " (" + lyr.inPoint.toFixed(2) + "s-" + lyr.outPoint.toFixed(2) + "s)", 52);
         lblEditStatus.text = "Updated layer \"" + lyr.name + "\" (" + prepared.length + " words).";
         setStatus("Edited layer \"" + lyr.name + "\".");
         return true;
@@ -3463,7 +4246,7 @@ function buildUI(root) {
 
     btnSync.onClick = function () {
         syncProjectComps(true);
-        setStatus("Synced active comp & layer.");
+        setStatus(ST.comps.length > 0 ? "Synced active comp & layer." : "No composition found.", ST.comps.length > 0 ? THEME.ok : THEME.warn);
     };
 
     ddComp.onChange = function () {
@@ -3489,11 +4272,8 @@ function buildUI(root) {
         }
     };
 
-    btnDefSafePos.onClick = function () {
-        etDefPosY.text = "0.78";
-    };
-
-    ddLang.onChange = function () { updateSourceSummary(); };
+    ddWordMode.onChange = function () { updateLineFieldStates(); };
+    ddLang.onChange     = function () { updateSourceSummary(); };
 
     btnSafeGuide.onClick = function () {
         var comp = getSelectedComp();
@@ -3502,14 +4282,31 @@ function buildUI(root) {
         setStatus(created ? "Safe-Zone Guide added (non-rendering)." : "Safe-Zone Guide removed.");
     };
 
-    btnTabCaptions.onClick = function () { switchScreen("captions"); };
-    btnTabEdit.onClick     = function () { loadSelectedLayerIntoEditor(); switchScreen("edit"); };
-    btnTabSettings.onClick = function () { syncSettingsToSettingsUI(); switchScreen("settings"); refreshPreflightUI(false); };
-    btnBackCaptions.onClick= function () { switchScreen("captions"); };
-    btnEditBack.onClick    = function () { switchScreen("captions"); };
-    btnEditLoad.onClick    = function () { loadSelectedLayerIntoEditor(); };
-    btnEditApply.onClick   = function () { applyLayerEditorChanges(); };
-    btnRunPreflight.onClick= function () { ST.preflightDone = false; refreshPreflightUI(true); };
+    btnHelp.onClick = function () {
+        alert(
+            "AutoCaption v" + VERSION + "\n" +
+            "=============================\n\n" +
+            "CAPTIONS TAB (3 steps)\n" +
+            "1. Source: Sync, pick Comp + Layer (Entire Comp, Work Area, Batch or a single layer), Speech language + model.\n" +
+            "2. Style: Template, word mode, motion, line limits, size, timing nudge and toggles.\n" +
+            "3. Generate: creates ACAP_* text layers. Re-style updates them in place. Clear removes them. Cancel stops a running job.\n\n" +
+            "EDIT TEXT TAB\n" +
+            "Select any timeline Text Layer -> Load -> edit text (Enter = new line) -> Apply & Regenerate.\n\n" +
+            "SETTINGS TAB\n" +
+            "Text & Color (fonts, Hindi font, karaoke/stroke colours, prompt, dictionary), Layout (size, gap, lines, position, sync, behaviour) and Engine (language, model, Single/Hybrid engine, pre-flight checks).\n\n" +
+            "The status bar at the bottom shows progress, ETA and the result on every tab. Ctrl+Z undoes 1 caption block at a time; Clear removes all."
+        );
+    };
+
+    btnDefSafePos.onClick = function () {
+        etDefPosY.text = "0.78";
+    };
+
+    btnEditLoad.onClick  = function () { loadSelectedLayerIntoEditor(); };
+    btnEditApply.onClick = function () { applyLayerEditorChanges(); };
+    btnEditBack.onClick  = function () { switchScreen("captions"); };
+    btnBackCaptions.onClick = function () { switchScreen("captions"); };
+    btnRunPreflight.onClick = function () { refreshPreflightUI(true); };
 
     ddDefKaraoke.onChange = function () {
         if (!ddDefKaraoke.selection) { return; }
@@ -3533,15 +4330,45 @@ function buildUI(root) {
         });
     };
 
-    btnPickStroke.onClick  = function () { pickHexInto(etDefStrokeHex, null); };
-    ddDefHindiFont.onChange= function () { updateHindiFontWarning(); };
-    ddDefLang.onChange     = function () { updateHindiFontWarning(); };
-    ddDefModel.onChange    = function () { refreshPreflightUI(false); };
+    btnPickStroke.onClick   = function () { pickHexInto(etDefStrokeHex, null); };
+    ddDefHindiFont.onChange = function () { updateHindiFontWarning(); };
+    ddDefLang.onChange      = function () { updateHindiFontWarning(); };
+    ddDefModel.onChange     = function () { refreshPreflightUI(false); };
+
+    btnManageDict.onClick = function () { openDictManagerDialog(); };
+
+    btnQuickAddDict.onClick = function () {
+        var wk = trimStr(etQuickWrong.text).toLowerCase();
+        var rv = trimStr(etQuickRight.text);
+        if (!wk || !rv) {
+            lblSettingsStatus.text = "Enter both Wrong and Replacement words for Quick Fix.";
+            setFg(lblSettingsStatus, THEME.err);
+            return;
+        }
+        var dp = getActiveDictPath(ST.settings);
+        var dict = loadHinglishDict(dp);
+        var existed = Object.prototype.hasOwnProperty.call(dict.replacements, wk);
+        dict.replacements[wk] = rv;
+        var res = saveHinglishDict(dp, dict);
+        if (res.ok) {
+            etQuickWrong.text = "";
+            etQuickRight.text = "";
+            ST.cachedWords = null; ST.cachedKey = ""; ST.cachedPath = "";
+            refreshDictSummary();
+            lblSettingsStatus.text = (existed ? "Updated" : "Added") + " '" + wk + "' -> '" + rv + "' (" + res.count + " rules).";
+            setFg(lblSettingsStatus, THEME.ok);
+            setStatus("Dict rule saved: " + wk + " -> " + rv);
+        } else {
+            lblSettingsStatus.text = "Dictionary save error: " + res.err;
+            setFg(lblSettingsStatus, THEME.err);
+        }
+    };
 
     btnOpenDict.onClick = function () {
-        var df = new File(DICT_JSON);
-        if (!df.exists) { alert("Dictionary file not found:\n" + DICT_JSON); return; }
-        try { df.execute(); } catch (e) { alert("Edit this file manually:\n" + DICT_JSON); }
+        var dp = getActiveDictPath(ST.settings);
+        var df = new File(dp);
+        if (!df.exists) { alert("Dictionary file not found:\n" + dp); return; }
+        try { df.execute(); } catch (e) { alert("Edit this file manually:\n" + dp); }
     };
 
     btnSaveSettings.onClick = function () {
@@ -3577,10 +4404,10 @@ function buildUI(root) {
             strokeHex:         normalizeHexColor(etDefStrokeHex.text, "#000000"),
             neverRepeatColor:  chkDefNeverRep.value,
             stripPunct:        chkDefStripPunct.value,
-            useControllerNull: chkDefCtrlNull.value,
             resAwareScaling:   chkDefResScale.value,
             karaokeHex:        normalizeHexColor(etDefKaraokeHex.text, "#FFD700"),
-            extraPrompt:       trimStr(etDefPrompt.text)
+            extraPrompt:       trimStr(etDefPrompt.text),
+            dictPath:          getActiveDictPath(ST.settings)
         };
         var ok = saveUserSettings(ST.settings);
         syncSettingsToSettingsUI();
@@ -3590,13 +4417,8 @@ function buildUI(root) {
         updateSourceSummary();
 
         lblSettingsStatus.text = ok ? "Saved defaults! Applied to Captions tab." : "Applied in memory (could not write disk file).";
-        try {
-            lblSettingsStatus.graphics.foregroundColor = lblSettingsStatus.graphics.newPen(
-                lblSettingsStatus.graphics.PenType.SOLID_COLOR,
-                ok ? [0.35, 0.95, 0.55] : [1.0, 0.75, 0.25],
-                1
-            );
-        } catch (e) {}
+        setFg(lblSettingsStatus, ok ? THEME.ok : THEME.warn);
+        setStatus(ok ? "Defaults saved." : "Defaults applied (not saved to disk).", ok ? THEME.ok : THEME.warn);
     };
 
     btnResetSettings.onClick = function () {
@@ -3606,15 +4428,15 @@ function buildUI(root) {
         selectDropdownByLangAndModel(ST.settings.defaultLang, ST.settings.defaultModel);
         applyTemplateToControls(ddTpl.selection ? ddTpl.selection.text : STYLE_KEYS[0]);
         lblSettingsStatus.text = "Reset to factory defaults.";
+        setFg(lblSettingsStatus, THEME.dim);
+        setStatus("Settings reset to factory defaults.", THEME.warn);
     };
-
-    ddWordMode.onChange = function () { updateLineFieldStates(); };
 
     btnCancel.onClick = function () {
         cancelActiveTranscription();
         setBusy(false);
-        pbar.value = 0;
-        setStatus("Cancelled (stopped Python).", [1, 0.7, 0.2]);
+        setProgress(0);
+        setStatus("Cancelled (stopped Python).", THEME.warn);
     };
 
     btnClear.onClick = function () {
@@ -3622,7 +4444,7 @@ function buildUI(root) {
         if (!comp) { alert("Select a composition first."); return; }
         var removed = clearACAPLayers(comp, null, false);
         setStatus("Cleared " + removed + " caption layer(s).");
-        pbar.value = 0;
+        setProgress(0);
     };
 
     btnRestyle.onClick = function () {
@@ -3631,9 +4453,9 @@ function buildUI(root) {
         var style = readCurrentStyle();
         var updated = restyleExistingACAPLayers(comp, style);
         if (updated > 0) {
-            pbar.value = 100;
-            setStatus("Re-styled " + updated + " existing layer(s) (" + style.name + ").");
-            txLog.text = "Updated " + updated + " existing ACAP_* layer(s) in-place (Ctrl+Z to undo).";
+            setProgress(100);
+            setStatus("Re-styled " + updated + " existing layer(s).");
+            txLog.text = "Updated " + updated + " existing ACAP_* layer(s) in-place (" + style.name + "). Ctrl+Z to undo.";
             return;
         }
         var ctx = getActiveCacheContext();
@@ -3646,11 +4468,11 @@ function buildUI(root) {
             return;
         }
         var count = generateForTargets(ctx.comp, ctx.spec, ctx.words, style, ctx.cacheKey, function (cur, tot) {
-            pbar.value = Math.round((cur / tot) * 100);
+            setProgress(Math.round((cur / tot) * 100));
         });
-        pbar.value = 100;
-        setStatus("Re-styled " + count + " caption layer(s) (" + style.name + ").");
-        txLog.text = "Created " + count + " styled layers cleanly (Ctrl+Z to undo).";
+        setProgress(100);
+        setStatus("Re-styled " + count + " caption layer(s).");
+        txLog.text = "Created " + count + " styled layers cleanly (" + style.name + "). Use Clear to remove all.";
     };
 
     btnGenerate.onClick = function () {
@@ -3667,36 +4489,36 @@ function buildUI(root) {
 
         var style = readCurrentStyle();
         txLog.text = "";
-        pbar.value = 4;
+        setProgress(4);
 
         if (chkCache.value && ctx.words) {
-            setStatus("Using cached transcript — creating layers...");
+            setStatus("Using cached transcript - creating layers...", THEME.warn);
             var cCount = generateForTargets(ctx.comp, ctx.spec, ctx.words, style, ctx.cacheKey, function (cur, tot) {
-                pbar.value = 10 + Math.round((cur / tot) * 90);
+                setProgress(10 + Math.round((cur / tot) * 90));
             });
             ST.cachedWords = ctx.words; ST.cachedKey = ctx.cacheKey; ST.cachedPath = ctx.cachePath;
-            pbar.value = 100;
+            setProgress(100);
             setStatus("Done! " + cCount + " caption layers generated.");
-            txLog.text = "Generated " + cCount + " layers from cache.\nSelect a layer + Edit tab to tweak text, or Re-style anytime.";
+            txLog.text = "Generated " + cCount + " layers from cache (" + style.name + ").\nSelect a layer + Edit Text tab to tweak text, or Re-style anytime.";
             return;
         }
 
         var workDir = getWorkDir();
         setBusy(true);
-        setStatus("Preparing audio...", [1.0, 0.85, 0.3]);
+        setStatus("Preparing audio...", THEME.warn);
         txLog.text = "Comp: " + ctx.comp.name + " | Mode: " + ctx.spec.kind + "\nLang: " + ctx.langObj.label;
 
         var audioSpec = resolveAudioJobInput(ctx.comp, ctx.spec, workDir);
         if (!audioSpec.ok) {
-            setBusy(false); pbar.value = 0;
-            setStatus("Audio error.", [1, 0.35, 0.35]);
+            setBusy(false); setProgress(0);
+            setStatus("Audio error.", THEME.err);
             txLog.text = audioSpec.err;
             alert(audioSpec.err);
             return;
         }
 
-        pbar.value = 10;
-        setStatus("Starting AI transcription (" + ctx.langObj.code + ")...", [1.0, 0.85, 0.3]);
+        setProgress(10);
+        setStatus("Starting AI transcription (" + ctx.langObj.code + ")...", THEME.warn);
         txLog.text += "\nAudio: " + audioSpec.modeLabel;
 
         launchAsyncTranscription({
@@ -3711,58 +4533,63 @@ function buildUI(root) {
             trim_duration: audioSpec.trimDur,
             offset:        audioSpec.offset,
             output:        ctx.cachePath,
-            dict_path:     DICT_JSON,
+            dict_path:     getActiveDictPath(ST.settings),
             extra_prompt:  ST.settings.extraPrompt || "",
             strip_punct:   false
         }, {
             onProgress: function (pct, msg, etaStr) {
-                pbar.value = Math.min(92, Math.max(10, Math.round(10 + pct * 0.82)));
-                var statusLine = msg + (etaStr ? (" (ETA " + etaStr + ")") : "");
-                setStatus(statusLine, [1.0, 0.85, 0.3]);
-                try { pbar.helpTip = statusLine; } catch (e) {}
+                setProgress(Math.min(92, Math.max(10, Math.round(10 + pct * 0.82))));
+                setStatus(msg, THEME.warn, etaStr ? ("ETA " + etaStr) : "");
+                pb.setHelpTip(msg);
             },
             onComplete: function (words, logTxt) {
                 try {
                     ST.cachedWords = words; ST.cachedKey = ctx.cacheKey; ST.cachedPath = ctx.cachePath;
-                    setStatus("Creating caption layers...", [0.35, 0.95, 0.55]);
+                    setStatus("Creating caption layers...", THEME.ok);
                     var count = generateForTargets(ctx.comp, ctx.spec, words, style, ctx.cacheKey, function (cur, tot) {
-                        pbar.value = 92 + Math.round((cur / tot) * 8);
+                        setProgress(92 + Math.round((cur / tot) * 8));
                     });
-                    pbar.value = 100;
+                    setProgress(100);
                     setStatus("Done! " + count + " caption layer(s) created.");
-                    txLog.text = "Created " + count + " layers (" + words.length + " words, " + ctx.langObj.label + ").\nCtrl+Z undoes all at once.";
+                    txLog.text = "Created " + count + " layers (" + words.length + " words, " + ctx.langObj.label + ", " + style.name + ").\nCtrl+Z undoes 1 block; Clear removes all.";
                 } catch (err) {
-                    setStatus("Layer error: " + err.message, [1, 0.35, 0.35]);
+                    setStatus("Layer error: " + err.message, THEME.err);
                     txLog.text = "Layer error: " + err.message;
                 }
                 setBusy(false);
             },
             onError: function (errMsg, logTxt) {
-                setBusy(false); pbar.value = 0;
-                setStatus("Failed: " + errMsg, [1, 0.35, 0.35]);
+                setBusy(false); setProgress(0);
+                setStatus("Failed: " + errMsg, THEME.err);
                 txLog.text = errMsg + (logTxt ? ("\n" + logTxt.substring(0, 600)) : "");
             }
         });
     };
 
-    btnHelp.onClick = function () {
-        alert(
-            "AutoCaption v" + VERSION + "\n" +
-            "=============================\n\n" +
-            "TABS:\n" +
-            "- Captions: Sync Comp/Layer (Single, Work Area, Batch), pick Template/Anim/Nudge/Guide, Generate\n" +
-            "- Edit: Select any Timeline Text Layer -> Load -> edit text -> Apply & Regenerate that layer\n" +
-            "- Settings: Fonts (incl. Hindi font), Lines (1-3), Sync Offset (ms), Res-Aware Scale, Pre-flight Status, Dict\n\n" +
-            "Re-style updates existing ACAP_* layers in place. Ctrl+Z undoes any pass at once."
-        );
-    };
+    // -------------------------------------------------------------------------
+    //  INIT
+    // -------------------------------------------------------------------------
+    w.onResizing = w.onResize = function () { this.layout.resize(); };
 
-    // Init
     syncProjectComps(true);
     syncSettingsToSettingsUI();
     selectDropdownByLangAndModel(ST.settings.defaultLang, ST.settings.defaultModel);
     applyTemplateToControls(STYLE_KEYS[0]);
+    switchSettingsPage("text");
     switchScreen("captions");
+    setProgress(0);
+    setStatus("Ready.");
+
+    function scheduleBarProbe(delayMs) {
+        try {
+            $.global.__AC_BarProbe = function () {
+                try {
+                    if (!pb.isCustomDrawn()) { pb.useNativeFallback(); safeLayout(); }
+                } catch (e) {}
+            };
+            app.scheduleTask("__AC_BarProbe()", delayMs, false);
+        } catch (e) {}
+    }
 
     if (!isPanel) {
         w.center();
@@ -3770,6 +4597,8 @@ function buildUI(root) {
     } else {
         safeLayout();
     }
+    scheduleBarProbe(700);
+    scheduleBarProbe(2500);
     return w;
 }
 
