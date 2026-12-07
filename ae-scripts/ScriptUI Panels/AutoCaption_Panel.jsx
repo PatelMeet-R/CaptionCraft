@@ -28,8 +28,17 @@ function arrContains(arr, val) {
     return false;
 }
 
-function sanitizeFileKey(s) {
-    return String(s || "clip").replace(/[^a-zA-Z0-9_\-]/g, "_").substring(0, 48);
+function sanitizeFileKey(s, maxLen) {
+    return String(s || "clip").replace(/[^a-zA-Z0-9_\-]/g, "_").substring(0, maxLen || 48);
+}
+
+function strHash(s) {
+    var str = String(s || "");
+    var h = 5381;
+    for (var i = 0; i < str.length; i++) {
+        h = ((h << 5) + h + str.charCodeAt(i)) | 0;
+    }
+    return (h >>> 0).toString(36);
 }
 
 function getWorkDir() {
@@ -108,6 +117,7 @@ var JSON_AC = (function () {
             return parseNum();
         }
         function parseStr() {
+            if (src.charAt(pos) !== '"') { throw new Error("Expected '\"' at pos " + pos); }
             pos++;
             var out = "";
             while (pos < src.length) {
@@ -115,15 +125,20 @@ var JSON_AC = (function () {
                 if (ch === '"') { pos++; return out; }
                 if (ch === '\\') {
                     pos++;
+                    if (pos >= src.length) { throw new Error("Unterminated escape in JSON"); }
                     var e = src.charAt(pos); pos++;
                     if      (e === '"')  { out += '"'; }
                     else if (e === '\\') { out += '\\'; }
                     else if (e === '/')  { out += '/'; }
+                    else if (e === 'b')  { out += '\b'; }
+                    else if (e === 'f')  { out += '\f'; }
                     else if (e === 'n')  { out += '\n'; }
                     else if (e === 'r')  { out += '\r'; }
                     else if (e === 't')  { out += '\t'; }
                     else if (e === 'u')  {
-                        out += String.fromCharCode(parseInt(src.substring(pos, pos + 4), 16));
+                        var hex = src.substring(pos, pos + 4);
+                        if (!/^[0-9a-fA-F]{4}$/.test(hex)) { throw new Error("Invalid \\u escape at pos " + pos); }
+                        out += String.fromCharCode(parseInt(hex, 16));
                         pos += 4;
                     } else { out += e; }
                 } else {
@@ -131,42 +146,47 @@ var JSON_AC = (function () {
                     pos++;
                 }
             }
-            return out;
+            throw new Error("Unterminated string in JSON");
         }
         function parseArr() {
             pos++;
             var a = [];
             ws();
-            if (src.charAt(pos) === ']') { pos++; return a; }
+            if (pos < src.length && src.charAt(pos) === ']') { pos++; return a; }
             while (pos < src.length) {
                 a.push(parseVal());
                 ws();
-                if (src.charAt(pos) === ',') { pos++; } else { break; }
+                if (src.charAt(pos) === ',') { pos++; }
+                else if (src.charAt(pos) === ']') { pos++; return a; }
+                else { throw new Error("Expected ',' or ']' in array at pos " + pos); }
             }
-            if (src.charAt(pos) === ']') { pos++; }
-            return a;
+            throw new Error("Unterminated array in JSON");
         }
         function parseObj() {
             pos++;
             var o = {};
             ws();
-            if (src.charAt(pos) === '}') { pos++; return o; }
+            if (pos < src.length && src.charAt(pos) === '}') { pos++; return o; }
             while (pos < src.length) {
                 ws();
                 var k = parseStr();
                 ws();
-                if (src.charAt(pos) === ':') { pos++; }
+                if (src.charAt(pos) !== ':') { throw new Error("Expected ':' at pos " + pos); }
+                pos++;
                 o[k] = parseVal();
                 ws();
-                if (src.charAt(pos) === ',') { pos++; } else { break; }
+                if (src.charAt(pos) === ',') { pos++; }
+                else if (src.charAt(pos) === '}') { pos++; return o; }
+                else { throw new Error("Expected ',' or '}' in object at pos " + pos); }
             }
-            if (src.charAt(pos) === '}') { pos++; }
-            return o;
+            throw new Error("Unterminated object in JSON");
         }
         function parseNum() {
             var s = pos;
             if (src.charAt(pos) === '-') { pos++; }
+            var dStart = pos;
             while (pos < src.length && src.charAt(pos) >= '0' && src.charAt(pos) <= '9') { pos++; }
+            if (pos === dStart) { throw new Error("Unexpected token '" + src.charAt(pos) + "' at pos " + pos); }
             if (src.charAt(pos) === '.') {
                 pos++;
                 while (pos < src.length && src.charAt(pos) >= '0' && src.charAt(pos) <= '9') { pos++; }
@@ -176,9 +196,14 @@ var JSON_AC = (function () {
                 if (src.charAt(pos) === '+' || src.charAt(pos) === '-') { pos++; }
                 while (pos < src.length && src.charAt(pos) >= '0' && src.charAt(pos) <= '9') { pos++; }
             }
-            return parseFloat(src.substring(s, pos));
+            var num = parseFloat(src.substring(s, pos));
+            if (isNaN(num)) { throw new Error("Invalid number at pos " + s); }
+            return num;
         }
-        return parseVal();
+        var rootVal = parseVal();
+        ws();
+        if (pos < src.length) { throw new Error("Trailing characters in JSON at pos " + pos); }
+        return rootVal;
     }
 
     return { parse: parse, stringify: stringify };
@@ -534,13 +559,17 @@ var HYBRID_INPOINT_MODES = [
     { label: "Group Start (All Visible)",    id: "group" }
 ];
 
+var DEFAULT_SIZE = 140;
+var DEFAULT_POS_Y = 0.90;
+var DEFAULT_WORD_GAP = 1.2;
+
 function getDefaultUserSettings() {
     return {
         defaultFontPs:     "",
         hindiFontPs:       "",
-        defaultSize:       140,
-        defaultPosY:       0.90,
-        wordGap:           1.2,
+        defaultSize:       DEFAULT_SIZE,
+        defaultPosY:       DEFAULT_POS_Y,
+        wordGap:           DEFAULT_WORD_GAP,
         maxLines:          1,
         syncOffsetMs:      0,
         defaultLang:       "hinglish",
@@ -574,11 +603,23 @@ function hexToRgbNorm(hex) {
     ];
 }
 
+var EDIT_COLOR_PRESETS = [
+    { label: "Keep Current / Style", hex: ""        },
+    { label: "White",                hex: "#FFFFFF" },
+    { label: "Gold Yellow",          hex: "#FFD700" },
+    { label: "Cyan",                 hex: "#00FFFF" },
+    { label: "Neon Green",           hex: "#39FF14" },
+    { label: "Red",                  hex: "#FF4040" },
+    { label: "Magenta",              hex: "#FF00FF" },
+    { label: "Orange",               hex: "#FF8C00" },
+    { label: "Custom Hex",           hex: null      }
+];
+
 function rgbNormToHex(rgb) {
     if (!isArr(rgb) || rgb.length < 3) { return "#FFFFFF"; }
-    var c = ((Math.round(rgb[0] * 255) & 0xFF) << 16) |
-            ((Math.round(rgb[1] * 255) & 0xFF) << 8) |
-            (Math.round(rgb[2] * 255) & 0xFF);
+    var c = ((Math.round(Math.max(0, Math.min(1, Number(rgb[0]))) * 255) & 0xFF) << 16) |
+            ((Math.round(Math.max(0, Math.min(1, Number(rgb[1]))) * 255) & 0xFF) << 8) |
+            (Math.round(Math.max(0, Math.min(1, Number(rgb[2]))) * 255) & 0xFF);
     return intColorToHex(c);
 }
 
@@ -598,6 +639,7 @@ function loadUserSettings() {
     var def = getDefaultUserSettings();
     try {
         var f = getSettingsFile();
+        f.encoding = "UTF-8";
         if (f.exists && f.open("r")) {
             var raw = f.read();
             f.close();
@@ -680,6 +722,7 @@ function loadHinglishDict(filePath) {
         comment: "Editable Hinglish prompt hints and post-processing word fixes for transcribe.py",
         initial_prompt: "",
         replacements: {},
+        extraFields: {},
         error: ""
     };
     try {
@@ -697,7 +740,9 @@ function loadHinglishDict(filePath) {
         var raw = f.read();
         f.close();
         var parsed = trimStr(raw) ? JSON_AC.parse(raw) : {};
-        if (!parsed || typeof parsed !== "object") { parsed = {}; }
+        if (!parsed || typeof parsed !== "object" || isArr(parsed)) {
+            throw new Error("Dictionary JSON root must be an object");
+        }
         if (typeof parsed._comment === "string" && trimStr(parsed._comment)) { res.comment = parsed._comment; }
         if (typeof parsed.initial_prompt === "string") { res.initial_prompt = trimStr(parsed.initial_prompt); }
         var rawRep = parsed.replacements;
@@ -707,6 +752,12 @@ function loadHinglishDict(filePath) {
                 var ks = trimStr(k).toLowerCase();
                 var vs = trimStr(rawRep[k]);
                 if (ks && vs) { res.replacements[ks] = vs; }
+            }
+        }
+        for (var ek in parsed) {
+            if (!Object.prototype.hasOwnProperty.call(parsed, ek)) { continue; }
+            if (ek !== "_comment" && ek !== "initial_prompt" && ek !== "replacements") {
+                res.extraFields[ek] = parsed[ek];
             }
         }
         res.ok = true;
@@ -721,6 +772,7 @@ function saveHinglishDict(filePath, dictData) {
     try {
         var f = new File(p);
         if (f.parent && !f.parent.exists) { try { f.parent.create(); } catch (e0) {} }
+        if (f.exists) { try { f.copy(p + ".bak"); } catch (eBak) {} }
         var keys = sortedDictKeys(dictData.replacements, "");
         var repLines = [];
         for (var i = 0; i < keys.length; i++) {
@@ -729,13 +781,19 @@ function saveHinglishDict(filePath, dictData) {
         }
         var commentStr = trimStr(dictData.comment) || "Editable Hinglish prompt hints and post-processing word fixes for transcribe.py";
         var promptStr = trimStr(dictData.initial_prompt || "");
-        var jsonOut = "{\n" +
-            "  \"_comment\": " + JSON_AC.stringify(commentStr) + ",\n" +
-            "  \"initial_prompt\": " + JSON_AC.stringify(promptStr) + ",\n" +
-            "  \"replacements\": {\n" +
-            (repLines.length ? (repLines.join(",\n") + "\n") : "") +
-            "  }\n" +
-            "}\n";
+        var topParts = [
+            "  \"_comment\": " + JSON_AC.stringify(commentStr),
+            "  \"initial_prompt\": " + JSON_AC.stringify(promptStr)
+        ];
+        if (dictData.extraFields && typeof dictData.extraFields === "object") {
+            for (var ek in dictData.extraFields) {
+                if (!Object.prototype.hasOwnProperty.call(dictData.extraFields, ek)) { continue; }
+                if (ek === "_comment" || ek === "initial_prompt" || ek === "replacements") { continue; }
+                topParts.push("  " + JSON_AC.stringify(ek) + ": " + JSON_AC.stringify(dictData.extraFields[ek]));
+            }
+        }
+        topParts.push("  \"replacements\": {\n" + (repLines.length ? (repLines.join(",\n") + "\n") : "") + "  }");
+        var jsonOut = "{\n" + topParts.join(",\n") + "\n}\n";
         f.encoding = "UTF-8";
         if (f.open("w")) {
             f.write(jsonOut);
@@ -746,6 +804,35 @@ function saveHinglishDict(filePath, dictData) {
     } catch (e) {
         return { ok: false, err: e.message || String(e) };
     }
+}
+
+function applyDictToWords(wordsArr, langCode, settingsObj) {
+    if (!wordsArr || wordsArr.length === 0) { return wordsArr; }
+    var dInfo = loadHinglishDict(getActiveDictPath(settingsObj));
+    if (!dInfo.ok || countDictEntries(dInfo.replacements) === 0) { return wordsArr; }
+    var allowLatin = (langCode === "hinglish");
+    var out = [];
+    for (var i = 0; i < wordsArr.length; i++) {
+        var w = wordsArr[i];
+        var txt = String(w.word || "");
+        var m = txt.match(/^([^a-zA-Z0-9_\u0900-\u097f]*)(.*?)([^a-zA-Z0-9_\u0900-\u097f]*)$/);
+        if (m && m[2]) {
+            var hit = dInfo.replacements[m[2].toLowerCase()];
+            if (hit && (allowLatin || hasDevanagariText(hit))) {
+                txt = m[1] + hit + m[3];
+            }
+        }
+        out.push({
+            word:      txt,
+            start:     w.start,
+            end:       w.end,
+            rawStart:  w.rawStart,
+            rawEnd:    w.rawEnd,
+            color_rgb: w.color_rgb,
+            rowBreak:  w.rowBreak
+        });
+    }
+    return out;
 }
 
 function clearCachedTranscripts() {
@@ -792,7 +879,7 @@ function findNestedCompMedia(comp, timeOffsetAcc) {
             if (!layerHasActiveAudio(lyr)) { continue; }
             var direct = findDirectFootageMedia(lyr);
             if (direct) {
-                return { path: direct, layer: lyr, offset: offset };
+                return { path: direct, layer: lyr, offset: offset + (lyr.startTime || 0) };
             }
             if (lyr.source instanceof CompItem) {
                 var inner = findNestedCompMedia(lyr.source, offset + lyr.startTime);
@@ -896,7 +983,10 @@ function exportCompAudioWav(comp, soloLayers, startTime, endTime, outWavPath) {
         } catch (e) {}
         for (var q2 = 1; q2 <= rq.numItems && q2 <= prevRenderFlags.length; q2++) {
             try {
-                if (rq.item(q2).status === RQItemStatus.QUEUED) { rq.item(q2).render = prevRenderFlags[q2 - 1]; }
+                var rqIt = rq.item(q2);
+                if (prevRenderFlags[q2 - 1] && (rqIt.status === RQItemStatus.UNQUEUED || rqIt.status === RQItemStatus.QUEUED)) {
+                    rqIt.render = true;
+                }
             } catch (e) {}
         }
     }
@@ -911,17 +1001,21 @@ function getCompTimeSpanForTarget(comp, targetSpec) {
         tlStart = Math.max(0, comp.workAreaStart);
         tlEnd   = Math.min(comp.duration, comp.workAreaStart + comp.workAreaDuration);
     } else if (targetSpec.kind === "layer" && targetSpec.layer) {
-        tlStart = Math.max(0, targetSpec.layer.inPoint);
-        tlEnd   = Math.min(comp.duration, targetSpec.layer.outPoint);
-        soloList = [targetSpec.layer];
+        try {
+            tlStart = Math.max(0, targetSpec.layer.inPoint);
+            tlEnd   = Math.min(comp.duration, targetSpec.layer.outPoint);
+            soloList = [targetSpec.layer];
+        } catch (e) {}
     } else if (targetSpec.kind === "batch" && targetSpec.layers && targetSpec.layers.length > 0) {
         tlStart = comp.duration;
         tlEnd   = 0;
         for (var bi = 0; bi < targetSpec.layers.length; bi++) {
             var bl = targetSpec.layers[bi];
-            tlStart = Math.min(tlStart, Math.max(0, bl.inPoint));
-            tlEnd   = Math.max(tlEnd, Math.min(comp.duration, bl.outPoint));
-            soloList.push(bl);
+            try {
+                tlStart = Math.min(tlStart, Math.max(0, bl.inPoint));
+                tlEnd   = Math.max(tlEnd, Math.min(comp.duration, bl.outPoint));
+                soloList.push(bl);
+            } catch (e2) {}
         }
     }
     if (tlEnd <= tlStart) { tlStart = 0; tlEnd = comp.duration; }
@@ -993,7 +1087,7 @@ function prepareWords(rawWords, wordOpts) {
         if (wordOpts.caps) { txt = txt.toUpperCase(); }
 
         var colRgb = (isArr(w.color_rgb) && w.color_rgb.length === 3) ? w.color_rgb : null;
-        if (!colRgb || (wordOpts.neverRepeat && colorsEqual(colRgb, lastCol))) {
+        if (!w.lockColor && (!colRgb || (wordOpts.neverRepeat && colorsEqual(colRgb, lastCol)))) {
             var pick = (i + 1) % PALETTE.length;
             if (wordOpts.neverRepeat) {
                 for (var tries = 0; tries < PALETTE.length; tries++) {
@@ -1003,6 +1097,7 @@ function prepareWords(rawWords, wordOpts) {
             }
             colRgb = PALETTE[pick];
         }
+        if (!colRgb) { colRgb = PALETTE[i % PALETTE.length]; }
         lastCol = colRgb;
 
         var t0 = Math.max(0, Number(w.start) + offSec);
@@ -1014,7 +1109,8 @@ function prepareWords(rawWords, wordOpts) {
             rawStart:  (w.rawStart !== undefined) ? Number(w.rawStart) : Number(w.start),
             rawEnd:    (w.rawEnd !== undefined) ? Number(w.rawEnd) : Number(w.end),
             color_rgb: colRgb,
-            rowBreak:  Boolean(w.rowBreak)
+            rowBreak:  Boolean(w.rowBreak),
+            lockColor: Boolean(w.lockColor)
         });
     }
     return out;
@@ -1181,8 +1277,10 @@ function setEasyEase(prop, keyIdx) {
     try {
         var e = new KeyframeEase(0, 66);
         var val = prop.keyValue(keyIdx);
+        var isSpat = false;
+        try { isSpat = Boolean(prop.isSpatial); } catch (eS) {}
         var easeArr = [e];
-        if (isArr(val)) {
+        if (isArr(val) && !isSpat) {
             easeArr = [];
             for (var k = 0; k < val.length; k++) { easeArr.push(e); }
         }
@@ -1495,13 +1593,15 @@ function encodeAcapMeta(cacheKey, wordsArr, rawSrcStart, rawSrcEnd) {
         var w = wordsArr[i];
         var rs = (w.rawStart !== undefined) ? w.rawStart : w.start;
         var re = (w.rawEnd !== undefined) ? w.rawEnd : w.end;
-        compact.push([
+        var rowItem = [
             w.word,
             Math.round(rs * 1000) / 1000,
             Math.round(re * 1000) / 1000,
             w.color_rgb,
             w.rowBreak ? 1 : 0
-        ]);
+        ];
+        if (w.lockColor) { rowItem.push(1); }
+        compact.push(rowItem);
     }
     return "ACAP_META:" + JSON_AC.stringify({ k: cacheKey || "", s: rawS, e: rawE, w: compact });
 }
@@ -1529,7 +1629,8 @@ function parseAcapMeta(layer) {
                         rawStart:  Number(item[1] || 0),
                         rawEnd:    Number(item[2] || 0.1),
                         color_rgb: isArr(item[3]) ? item[3] : PALETTE[i % PALETTE.length],
-                        rowBreak:  Boolean(item[4])
+                        rowBreak:  Boolean(item[4]),
+                        lockColor: Boolean(item[5])
                     });
                 }
                 var sVal = (parsed.s !== undefined && parsed.s !== null) ? Number(parsed.s) : layer.inPoint;
@@ -1554,8 +1655,12 @@ function parseAcapMeta(layer) {
 
 function clearPropKeyframes(prop, defaultVal) {
     try {
+        var keepVal = defaultVal;
+        if (keepVal === undefined && prop.numKeys > 0) {
+            try { keepVal = prop.keyValue(prop.numKeys); } catch (e0) {}
+        }
         while (prop.numKeys > 0) { prop.removeKey(prop.numKeys); }
-        if (defaultVal !== undefined) { prop.setValue(defaultVal); }
+        if (keepVal !== undefined) { prop.setValue(keepVal); }
     } catch (e) {}
 }
 
@@ -1610,9 +1715,11 @@ function applyDocAndShadow(layer, textStr, docFillColor, style, metrics) {
     try { doc.fontSize = metrics.fontSize; } catch (e) {}
     try { doc.justification = ParagraphJustification.CENTER_JUSTIFY; } catch (e) {}
 
-    if (!style.plain) {
+    if (!style.plain || (style.word && style.word.forceColorRgb)) {
         doc.applyFill = true;
         doc.fillColor = docFillColor;
+    }
+    if (!style.plain) {
         try {
             if (style.stroke && style.stroke.enabled) {
                 doc.applyStroke = true;
@@ -1661,12 +1768,14 @@ function applyStylingToCaptionLayer(comp, layer, ld, style, idx, updatePosition)
         } catch (e) {}
     }
 
-    var docFillColor = style.word.baseColor;
-    if (!style.plain) {
+    var docFillColor = style.word.forceColorRgb || style.word.baseColor;
+    if (!style.word.forceColorRgb && !style.plain) {
         if (style.word.mode === "single_word" && style.word.multiColor) {
             docFillColor = ld.words[0].color_rgb;
         } else if (style.word.lineAlt) {
             docFillColor = (idx % 2 === 0) ? style.word.baseColor : style.word.hiColor;
+        } else if (ld.words.length > 0 && ld.words[0].lockColor) {
+            docFillColor = ld.words[0].color_rgb;
         }
     }
     applyDocAndShadow(layer, layout.text, docFillColor, style, metrics);
@@ -1791,19 +1900,19 @@ function applyHybridWordAnimations(wordLyr, w, grpIn, style, metrics, fps) {
         var animsK = wordLyr.property("ADBE Text Properties").property("ADBE Text Animators");
         var ka = animsK.addProperty("ADBE Text Animator");
         ka.name = "KaraokeWord";
-        addIndexSelector(ka, 0, len);
-        var kaP = ka.property("ADBE Text Animator Properties");
-        kaP.addProperty("ADBE Text Fill Color").setValue(style.word.hiColor);
-        var opK = kaP.addProperty("ADBE Text Opacity");
+        var kSel = addIndexSelector(ka, 0, len);
+        var kStart = kSel.property("ADBE Text Index Start");
+        kSel.property("ADBE Text Index End").setValue(len);
+        ka.property("ADBE Text Animator Properties").addProperty("ADBE Text Fill Color").setValue(style.word.hiColor);
         if (w.start > grpIn) {
-            opK.setValueAtTime(Math.max(grpIn, w.start - (1 / fps)), 0);
-            try { opK.setInterpolationTypeAtKey(opK.numKeys, KeyframeInterpolationType.HOLD); } catch (e) {}
+            kStart.setValueAtTime(grpIn, len);
+            try { kStart.setInterpolationTypeAtKey(kStart.numKeys, KeyframeInterpolationType.HOLD); } catch (e) {}
         }
-        opK.setValueAtTime(w.start, 100);
-        try { opK.setInterpolationTypeAtKey(opK.numKeys, KeyframeInterpolationType.HOLD); } catch (e2) {}
+        kStart.setValueAtTime(w.start, 0);
+        try { kStart.setInterpolationTypeAtKey(kStart.numKeys, KeyframeInterpolationType.HOLD); } catch (e2) {}
         if (w.end < wordLyr.outPoint) {
-            opK.setValueAtTime(w.end, 0);
-            try { opK.setInterpolationTypeAtKey(opK.numKeys, KeyframeInterpolationType.HOLD); } catch (e3) {}
+            kStart.setValueAtTime(w.end, len);
+            try { kStart.setInterpolationTypeAtKey(kStart.numKeys, KeyframeInterpolationType.HOLD); } catch (e3) {}
         }
         if (style.word.popF > 0 && popS !== 100) {
             setKeyframesArr(tf.property("ADBE Scale"), [w.start, Math.min(w.end, w.start + dur), w.end], [[popS, popS], [popS, popS], [100, 100]], true);
@@ -1821,15 +1930,16 @@ function applyHybridWordAnimations(wordLyr, w, grpIn, style, metrics, fps) {
         var animsPc = wordLyr.property("ADBE Text Properties").property("ADBE Text Animators");
         var pa = animsPc.addProperty("ADBE Text Animator");
         pa.name = "ProgClrWord";
-        addIndexSelector(pa, 0, len);
-        var paP = pa.property("ADBE Text Animator Properties");
-        paP.addProperty("ADBE Text Fill Color").setValue(style.word.multiColor ? w.color_rgb : style.word.hiColor);
-        var opP = paP.addProperty("ADBE Text Opacity");
+        var pSel = addIndexSelector(pa, 0, len);
+        var pStart = pSel.property("ADBE Text Index Start");
+        pSel.property("ADBE Text Index End").setValue(len);
+        pa.property("ADBE Text Animator Properties").addProperty("ADBE Text Fill Color").setValue(style.word.multiColor ? w.color_rgb : style.word.hiColor);
         if (w.start > grpIn) {
-            opP.setValueAtTime(Math.max(grpIn, w.start - (1 / fps)), 0);
-            try { opP.setInterpolationTypeAtKey(opP.numKeys, KeyframeInterpolationType.HOLD); } catch (e4) {}
+            pStart.setValueAtTime(grpIn, len);
+            try { pStart.setInterpolationTypeAtKey(pStart.numKeys, KeyframeInterpolationType.HOLD); } catch (e4) {}
         }
-        opP.setValueAtTime(w.start, 100);
+        pStart.setValueAtTime(w.start, 0);
+        try { pStart.setInterpolationTypeAtKey(pStart.numKeys, KeyframeInterpolationType.HOLD); } catch (e5) {}
         return;
     }
 
@@ -1939,6 +2049,20 @@ function restyleHybridGroups(comp, grpLayers, style) {
     var fps = comp.frameRate || 30;
     var offSec = Number(style.word.offsetSec || 0);
 
+    // Build single-pass child bucket list per target group (avoids O(groups x layers) scan)
+    var childrenByGroup = [];
+    for (var gi0 = 0; gi0 < grpLayers.length; gi0++) { childrenByGroup.push([]); }
+    for (var li = 1; li <= comp.numLayers; li++) {
+        var c = comp.layer(li);
+        if (!isCaptionTextLayer(c)) { continue; }
+        var cp = null;
+        try { cp = c.parent; } catch (eP) {}
+        if (!cp) { continue; }
+        for (var gi1 = 0; gi1 < grpLayers.length; gi1++) {
+            if (cp === grpLayers[gi1]) { childrenByGroup[gi1].push(c); break; }
+        }
+    }
+
     app.beginUndoGroup("AutoCaption Re-style Hybrid");
     try {
         for (var gi = 0; gi < grpLayers.length; gi++) {
@@ -1950,13 +2074,7 @@ function restyleHybridGroups(comp, grpLayers, style) {
                 grp.inPoint  = Math.round(newGIn * fps) / fps;
                 grp.outPoint = Math.round(newGOut * fps) / fps;
             }
-            var childWords = [];
-            for (var li = 1; li <= comp.numLayers; li++) {
-                var c = comp.layer(li);
-                if (c.parent === grp && isCaptionTextLayer(c)) {
-                    childWords.push(c);
-                }
-            }
+            var childWords = childrenByGroup[gi];
             if (childWords.length === 0) { continue; }
 
             var rawWordsForGrp = [];
@@ -2005,8 +2123,8 @@ function restyleHybridGroups(comp, grpLayers, style) {
                 clearPropKeyframes(tfW.property("ADBE Rotation"), 0);
                 clearPropKeyframes(tfW.property("ADBE Opacity"), 100);
 
-                var wFill = style.word.baseColor;
-                if (!style.plain) {
+                var wFill = pw.lockColor ? pw.color_rgb : style.word.baseColor;
+                if (!pw.lockColor && !style.plain) {
                     if (style.word.multiColor) { wFill = pw.color_rgb; }
                     else if (style.word.lineAlt) { wFill = (gi % 2 === 0) ? style.word.baseColor : style.word.hiColor; }
                 }
@@ -2054,7 +2172,9 @@ function restyleExistingACAPLayers(comp, style) {
             try { docTxt = capLyr.property("ADBE Text Properties").property("ADBE Text Document").value.text; } catch (e) {}
 
             var baseWords = (meta && meta.words && meta.words.length > 0) ? meta.words : null;
-            var currentLines = buildRowsFromTextLines(docTxt, capLyr.inPoint, capLyr.outPoint, baseWords);
+            var rawBaseIn  = meta ? meta.s : Math.max(0, capLyr.inPoint - offSec);
+            var rawBaseOut = meta ? meta.e : Math.max(rawBaseIn + 0.05, capLyr.outPoint - offSec);
+            var currentLines = buildRowsFromTextLines(docTxt, rawBaseIn, rawBaseOut, baseWords);
 
             // Preserve user's timeline text edits while keeping raw Whisper timings when word counts match
             var useMeta = (baseWords && baseWords.length === currentLines.length);
@@ -2071,20 +2191,19 @@ function restyleExistingACAPLayers(comp, style) {
                         rawStart:  baseWords[mw].rawStart,
                         rawEnd:    baseWords[mw].rawEnd,
                         color_rgb: baseWords[mw].color_rgb,
-                        rowBreak:  currentLines[mw].rowBreak
+                        rowBreak:  currentLines[mw].rowBreak,
+                        lockColor: Boolean(baseWords[mw].lockColor)
                     });
                 }
             }
             var prep = prepareWords(ldWordsInput, style.word);
 
-            if (useMeta && meta) {
+            if (meta) {
                 var newIn  = Math.max(0, meta.s + offSec);
                 var newOut = Math.max(newIn + (2 / fps), meta.e + offSec);
                 capLyr.inPoint  = Math.round(newIn * fps) / fps;
                 capLyr.outPoint = Math.round(newOut * fps) / fps;
             }
-            var rawBaseIn  = (useMeta && meta) ? meta.s : Math.max(0, capLyr.inPoint - offSec);
-            var rawBaseOut = (useMeta && meta) ? meta.e : Math.max(rawBaseIn + 0.05, capLyr.outPoint - offSec);
             try { capLyr.comment = encodeAcapMeta(meta ? meta.cacheKey : "", prep, rawBaseIn, rawBaseOut); } catch (e) {}
             applyStylingToCaptionLayer(comp, capLyr, { words: prep, start: capLyr.inPoint, end: capLyr.outPoint }, style, k, true);
         }
@@ -2221,7 +2340,6 @@ function generateForTargets(comp, targetSpec, rawWords, style, cacheKey, onProgr
         for (var i = 0; i < lines.length; i++) {
             if (onProgress) { onProgress(i + 1, lines.length); }
             prevTail = emitBlock(lines[i], i, (i === 0 ? singleTarget : null), prevTail);
-            if (i % 6 === 0) { try { $.sleep(0); } catch (e) {} }
         }
     }
     return createdRoots.length;
@@ -2604,7 +2722,8 @@ function buildUI(root) {
         cachedWords: null,
         cachedKey: "",
         cachedPath: "",
-        editLayer: null,    // { comp, layer, meta, cacheKey }
+        editLayer: null,    // { comp, layer, meta, cacheKey, origHex }
+        editColorDirty: false,
         cudaProbe: null,    // last full CUDA probe result (null = not checked yet)
         lastProjectItems: -1,
         busy: false
@@ -2624,6 +2743,8 @@ function buildUI(root) {
     for (var hii = 0; hii < HYBRID_INPOINT_MODES.length; hii++) { hybInLabels.push(HYBRID_INPOINT_MODES[hii].label); }
     var karLabels = [];
     for (var ki = 0; ki < KARAOKE_COLOR_PRESETS.length; ki++) { karLabels.push(KARAOKE_COLOR_PRESETS[ki].label); }
+    var editColLabels = [];
+    for (var eci = 0; eci < EDIT_COLOR_PRESETS.length; eci++) { editColLabels.push(EDIT_COLOR_PRESETS[eci].label); }
 
     // -------------------------------------------------------------------------
     //  WIDGET KIT (closure helpers used by every screen)
@@ -3071,9 +3192,28 @@ function buildUI(root) {
     styleLabel(lblEditHint, THEME.faint, 8, false);
 
     var etEditTranscript = cEdit.add("edittext", undefined, "", { multiline: true, scrollable: true });
-    etEditTranscript.preferredSize.height = 180;
+    etEditTranscript.preferredSize.height = 160;
     etEditTranscript.alignment           = ["fill", "fill"];
     styleField(etEditTranscript, 10);
+
+    var rowEditColor = addRow(cEdit, "Color", 42);
+    var ddEditColor = addDropdown(rowEditColor, editColLabels);
+    ddEditColor.selection = 0;
+    ddEditColor.alignment = ["fill", "center"];
+    styleField(ddEditColor);
+    ddEditColor.helpTip = "Pick a text colour override for this layer, or leave on Keep Current / Style";
+    var etEditColorHex = rowEditColor.add("edittext", undefined, "#FFFFFF");
+    etEditColorHex.preferredSize.width = 62;
+    styleField(etEditColorHex);
+    etEditColorHex.helpTip = "Text fill hex colour (#RRGGBB)";
+    var editColorSwatch = rowEditColor.add("panel", undefined, "");
+    editColorSwatch.margins = 0;
+    editColorSwatch.preferredSize = [18, 18];
+    setBg(editColorSwatch, [1, 1, 1]);
+    var btnEditPickColor = rowEditColor.add("button", undefined, "Pick");
+    btnEditPickColor.preferredSize = [40, 22];
+    styleButton(btnEditPickColor, "secondary");
+    btnEditPickColor.helpTip = "Pick text fill colour with the AE colour picker";
 
     var rowEditBtns = cEdit.add("group");
     rowEditBtns.orientation   = "row";
@@ -3585,6 +3725,20 @@ function buildUI(root) {
         setBg(swatchPreview, rgb);
     }
 
+    function updateEditSwatchColor(hex) {
+        var norm = normalizeHexColor(hex, "#FFFFFF");
+        setBg(editColorSwatch, hexToRgbNorm(norm));
+    }
+
+    function syncEditColorDropdownForHex(hex) {
+        var norm = normalizeHexColor(hex, "#FFFFFF");
+        var idx = EDIT_COLOR_PRESETS.length - 1;
+        for (var i = 1; i < EDIT_COLOR_PRESETS.length - 1; i++) {
+            if (EDIT_COLOR_PRESETS[i].hex === norm) { idx = i; break; }
+        }
+        if (ddEditColor.items.length > idx) { ddEditColor.selection = ddEditColor.items[idx]; }
+    }
+
     function pickHexInto(hexEdit, onApplied) {
         var curInt = parseInt(normalizeHexColor(hexEdit.text, "#FFD700").substring(1), 16);
         var picked = -1;
@@ -3998,7 +4152,7 @@ function buildUI(root) {
 
         etWpl.text      = String(tpl.wpl);
         etMaxChars.text = String(tpl.maxChars);
-        etSize.text     = String((!isNaN(ST.settings.defaultSize) && ST.settings.defaultSize > 0) ? ST.settings.defaultSize : 85);
+        etSize.text     = String((!isNaN(ST.settings.defaultSize) && ST.settings.defaultSize > 0) ? ST.settings.defaultSize : DEFAULT_SIZE);
         chkShadow.setValue(Boolean(tpl.shadow));
 
         updateLineFieldStates();
@@ -4015,9 +4169,9 @@ function buildUI(root) {
         if (isNaN(popS) || popS < 10) { popS = 100; }
         var animDef = ANIM_DEFS[animObj.id] || ANIM_DEFS.steady;
         var popF = (animObj.id === "steady") ? 0 : (animDef.fadeF ? animDef.fadeF : (base.popF > 0 ? base.popF : 4));
-        var gapVal = (!isNaN(ST.settings.wordGap) && ST.settings.wordGap >= 0) ? ST.settings.wordGap : base.pause;
-        var defSize = (!isNaN(ST.settings.defaultSize) && ST.settings.defaultSize > 0) ? ST.settings.defaultSize : 85;
-        var posYVal = (!isNaN(ST.settings.defaultPosY) && ST.settings.defaultPosY >= 0 && ST.settings.defaultPosY <= 1) ? ST.settings.defaultPosY : 0.78;
+        var gapVal = (!isNaN(ST.settings.wordGap) && ST.settings.wordGap >= 0) ? ST.settings.wordGap : DEFAULT_WORD_GAP;
+        var defSize = (!isNaN(ST.settings.defaultSize) && ST.settings.defaultSize > 0) ? ST.settings.defaultSize : DEFAULT_SIZE;
+        var posYVal = (!isNaN(ST.settings.defaultPosY) && ST.settings.defaultPosY >= 0 && ST.settings.defaultPosY <= 1) ? ST.settings.defaultPosY : DEFAULT_POS_Y;
         var parsedSize = parseFloat(etSize.text);
         var sizeVal = (!isNaN(parsedSize) && parsedSize > 0) ? parsedSize : defSize;
         var hiRgb = (wModeObj.id === "karaoke") ? hexToRgbNorm(ST.settings.karaokeHex) : base.hiColor;
@@ -4074,9 +4228,16 @@ function buildUI(root) {
     function buildCacheKey(comp, spec, langCode, modelName) {
         var span = getCompTimeSpanForTarget(comp, spec);
         var tag = spec.kind;
-        if (spec.kind === "layer" && spec.layer) { tag = spec.layer.name; }
-        else if (spec.kind === "batch")          { tag = "BATCH_" + spec.layers.length; }
-        return sanitizeFileKey(comp.name + "_" + tag + "_" + Math.round(span.start * 100) + "_" + Math.round(span.end * 100) + "_" + langCode + "_" + modelName);
+        if (spec.kind === "layer" && spec.layer) {
+            try { tag = spec.layer.name; } catch (e) { tag = "layer"; }
+        } else if (spec.kind === "batch") {
+            tag = "BATCH_" + spec.layers.length;
+        }
+        var baseId = comp.name + "|" + tag;
+        var dInfo = loadHinglishDict(getActiveDictPath(ST.settings));
+        var promptSig = strHash((ST.settings.extraPrompt || "") + "|" + (dInfo.initial_prompt || ""));
+        var tail = Math.round(span.start * 100) + "_" + Math.round(span.end * 100) + "_" + langCode + "_" + modelName + "_" + promptSig;
+        return sanitizeFileKey(baseId, 28) + "_" + strHash(baseId) + "_" + sanitizeFileKey(tail, 60);
     }
 
     function readJsonWordsIfValid(filePath) {
@@ -4103,7 +4264,8 @@ function buildUI(root) {
         var modelName = ddModel.selection ? ddModel.selection.text : "medium";
         var cacheKey  = buildCacheKey(comp, spec, langObj.code, modelName);
         var cachePath = getWorkDir() + "\\" + cacheKey + ".words.json";
-        var words = (ST.cachedKey === cacheKey && ST.cachedWords) ? ST.cachedWords : readJsonWordsIfValid(cachePath);
+        var rawWords  = (ST.cachedKey === cacheKey && ST.cachedWords) ? ST.cachedWords : readJsonWordsIfValid(cachePath);
+        var words     = rawWords ? applyDictToWords(rawWords, langObj.code, ST.settings) : null;
         return { comp: comp, spec: spec, langObj: langObj, modelName: modelName, cacheKey: cacheKey, cachePath: cachePath, words: words };
     }
 
@@ -4131,25 +4293,39 @@ function buildUI(root) {
         var lyr = findSelectedTextLayerInComp(comp);
         if (!lyr) {
             ST.editLayer = null;
+            ST.editColorDirty = false;
             lblEditTarget.text = "Layer: [No text layer selected]";
             etEditTranscript.text = "";
+            etEditColorHex.text = "#FFFFFF";
+            updateEditSwatchColor("#FFFFFF");
+            if (ddEditColor.items.length > 0) { ddEditColor.selection = ddEditColor.items[0]; }
             lblEditStatus.text = "Select a Text Layer in Timeline first, then click Load.";
             return false;
         }
 
         var docTxt = "";
-        try { docTxt = String(lyr.property("ADBE Text Properties").property("ADBE Text Document").value.text || ""); } catch (e) {}
+        var curHex = "#FFFFFF";
+        try {
+            var docObj = lyr.property("ADBE Text Properties").property("ADBE Text Document").value;
+            docTxt = String(docObj.text || "");
+            if (isArr(docObj.fillColor)) { curHex = rgbNormToHex(docObj.fillColor); }
+        } catch (e) {}
         var meta = parseAcapMeta(lyr);
         ST.editLayer = {
             comp:     comp,
             layer:    lyr,
             meta:     meta,
-            cacheKey: meta ? meta.cacheKey : ""
+            cacheKey: meta ? meta.cacheKey : "",
+            origHex:  curHex
         };
+        ST.editColorDirty = false;
+        etEditColorHex.text = curHex;
+        updateEditSwatchColor(curHex);
+        if (ddEditColor.items.length > 0) { ddEditColor.selection = ddEditColor.items[0]; }
         lblEditTarget.text = fitText("Layer: " + lyr.name + " (" + lyr.inPoint.toFixed(2) + "s-" + lyr.outPoint.toFixed(2) + "s)", 52);
         try { lblEditTarget.helpTip = lyr.name; } catch (e2) {}
         etEditTranscript.text = docTxt.replace(/\r\n|\r|\n/g, "\r\n");
-        lblEditStatus.text = "Loaded text layer! Edit text & click Apply & Regenerate.";
+        lblEditStatus.text = "Loaded text layer! Edit text or colour, then click Apply & Regenerate.";
         return true;
     }
 
@@ -4169,22 +4345,41 @@ function buildUI(root) {
             return false;
         }
 
+        if (lyr.name.indexOf("ACAP_") !== 0) {
+            if (!confirm("'" + lyr.name + "' is not an AutoCaption layer.\nApply & Regenerate will replace its text animators and drop shadow. Continue?")) {
+                return false;
+            }
+        }
+
         var editedTxt = String(etEditTranscript.text || "");
+        var style = readCurrentStyle();
+        var offSec = Number(style.word.offsetSec || 0);
+        var rawIn  = ctxEdit.meta ? ctxEdit.meta.s : Math.max(0, lyr.inPoint - offSec);
+        var rawOut = ctxEdit.meta ? ctxEdit.meta.e : Math.max(rawIn + 0.05, lyr.outPoint - offSec);
+        var shiftSec = ctxEdit.meta ? (lyr.inPoint - ctxEdit.meta.s) : offSec;
         var metaWords = (ctxEdit.meta && ctxEdit.meta.words && ctxEdit.meta.words.length > 0) ? ctxEdit.meta.words : null;
-        var builtWords = buildRowsFromTextLines(editedTxt, lyr.inPoint, lyr.outPoint, metaWords);
+        var builtWords = buildRowsFromTextLines(editedTxt, rawIn, rawOut, metaWords);
         if (builtWords.length === 0) {
             alert("Layer text cannot be empty.");
             return false;
         }
 
-        var style = readCurrentStyle();
         // Prepare styling without overwriting manual case/punct if user deliberately typed specific text, unless CAPS is on
         var prepared = prepareWords(builtWords, {
             caps:        style.word.caps,
             stripPunct:  false,
             neverRepeat: style.word.neverRepeat,
-            offsetSec:   0
+            offsetSec:   shiftSec
         });
+
+        var hasEditColor = Boolean(ST.editColorDirty);
+        var editColorRgb = hasEditColor ? hexToRgbNorm(normalizeHexColor(etEditColorHex.text, "#FFFFFF")) : null;
+        if (hasEditColor) {
+            for (var ewi = 0; ewi < prepared.length; ewi++) {
+                prepared[ewi].color_rgb = editColorRgb;
+                prepared[ewi].lockColor = true;
+            }
+        }
 
         app.beginUndoGroup("AutoCaption Edit Layer");
         try {
@@ -4208,19 +4403,27 @@ function buildUI(root) {
                     end:       prepared[prepared.length - 1].end,
                     rawStart:  firstPrep.rawStart,
                     rawEnd:    prepared[prepared.length - 1].rawEnd,
-                    color_rgb: firstPrep.color_rgb,
+                    color_rgb: hasEditColor ? editColorRgb : firstPrep.color_rgb,
+                    lockColor: hasEditColor ? true : Boolean(firstPrep.lockColor),
                     rowBreak:  (ctxEdit.meta && ctxEdit.meta.words && ctxEdit.meta.words[0]) ? ctxEdit.meta.words[0].rowBreak : false
                 };
+                var gMetaEdit = parseAcapMeta(lyr.parent);
+                var grpRawS = gMetaEdit ? gMetaEdit.s : Math.max(0, lyr.parent.inPoint - offSec);
+                var grpRawE = gMetaEdit ? gMetaEdit.e : Math.max(grpRawS + 0.05, lyr.parent.outPoint - offSec);
                 try {
                     var tdEdit = lyr.property("ADBE Text Properties").property("ADBE Text Document");
                     var dEdit = tdEdit.value;
                     dEdit.text = singleWordStr;
                     tdEdit.setValue(dEdit);
-                    lyr.comment = encodeAcapMeta(ctxEdit.cacheKey, [mergedWord], lyr.parent.inPoint, lyr.parent.outPoint);
+                    lyr.comment = encodeAcapMeta(ctxEdit.cacheKey, [mergedWord], grpRawS, grpRawE);
                 } catch (e2) {}
                 restyleHybridGroups(comp, [lyr.parent], style);
             } else {
-                try { lyr.comment = encodeAcapMeta(ctxEdit.cacheKey, prepared, lyr.inPoint, lyr.outPoint); } catch (e3) {}
+                if (hasEditColor) {
+                    style.word.forceColorRgb = editColorRgb;
+                    style.word.multiColor = false;
+                }
+                try { lyr.comment = encodeAcapMeta(ctxEdit.cacheKey, prepared, rawIn, rawOut); } catch (e3) {}
                 applyStylingToCaptionLayer(comp, lyr, { words: prepared, start: lyr.inPoint, end: lyr.outPoint }, style, 0, false);
             }
         } finally {
@@ -4238,7 +4441,7 @@ function buildUI(root) {
     // -------------------------------------------------------------------------
     try {
         w.addEventListener("mouseover", function () {
-            if (!ST.busy && app.project && (ST.comps.length === 0 || app.project.numItems !== ST.lastProjectItems)) {
+            if (!ST.busy && app.project && app.project.numItems !== ST.lastProjectItems && (app.project.numItems > 0 || ST.comps.length > 0)) {
                 syncProjectComps(false);
             }
         });
@@ -4305,6 +4508,38 @@ function buildUI(root) {
     btnEditLoad.onClick  = function () { loadSelectedLayerIntoEditor(); };
     btnEditApply.onClick = function () { applyLayerEditorChanges(); };
     btnEditBack.onClick  = function () { switchScreen("captions"); };
+
+    ddEditColor.onChange = function () {
+        if (!ddEditColor.selection) { return; }
+        var pCol = EDIT_COLOR_PRESETS[ddEditColor.selection.index];
+        if (!pCol) { return; }
+        if (ddEditColor.selection.index === 0) {
+            ST.editColorDirty = false;
+            var revertHex = (ST.editLayer && ST.editLayer.origHex) ? ST.editLayer.origHex : "#FFFFFF";
+            etEditColorHex.text = revertHex;
+            updateEditSwatchColor(revertHex);
+        } else if (pCol.hex) {
+            ST.editColorDirty = true;
+            etEditColorHex.text = pCol.hex;
+            updateEditSwatchColor(pCol.hex);
+        }
+    };
+
+    etEditColorHex.onChange = function () {
+        var norm = normalizeHexColor(etEditColorHex.text, (ST.editLayer && ST.editLayer.origHex) ? ST.editLayer.origHex : "#FFFFFF");
+        etEditColorHex.text = norm;
+        updateEditSwatchColor(norm);
+        ST.editColorDirty = true;
+        syncEditColorDropdownForHex(norm);
+    };
+
+    btnEditPickColor.onClick = function () {
+        pickHexInto(etEditColorHex, function (hex) {
+            ST.editColorDirty = true;
+            updateEditSwatchColor(hex);
+            syncEditColorDropdownForHex(hex);
+        });
+    };
     btnBackCaptions.onClick = function () { switchScreen("captions"); };
     btnRunPreflight.onClick = function () { refreshPreflightUI(true); };
 
@@ -4376,9 +4611,9 @@ function buildUI(root) {
         var defFontPs    = (defFontIdx > 0 && ST.fonts[defFontIdx - 1]) ? ST.fonts[defFontIdx - 1].psName : "";
         var hindiFontIdx = ddDefHindiFont.selection ? ddDefHindiFont.selection.index : 0;
         var hindiFontPs  = (hindiFontIdx > 0 && ST.fonts[hindiFontIdx - 1]) ? ST.fonts[hindiFontIdx - 1].psName : "";
-        var defSize      = parseFloat(etDefSize.text);    if (isNaN(defSize) || defSize <= 0)  { defSize = 85; }
-        var defPosY      = parseFloat(etDefPosY.text);    if (isNaN(defPosY) || defPosY < 0 || defPosY > 1) { defPosY = 0.78; }
-        var wGap         = parseFloat(etDefWordGap.text); if (isNaN(wGap) || wGap < 0)         { wGap = 0.4; }
+        var defSize      = parseFloat(etDefSize.text);    if (isNaN(defSize) || defSize <= 0)  { defSize = DEFAULT_SIZE; }
+        var defPosY      = parseFloat(etDefPosY.text);    if (isNaN(defPosY) || defPosY < 0 || defPosY > 1) { defPosY = DEFAULT_POS_Y; }
+        var wGap         = parseFloat(etDefWordGap.text); if (isNaN(wGap) || wGap < 0)         { wGap = DEFAULT_WORD_GAP; }
         var sW           = parseFloat(etDefStrokeW.text); if (isNaN(sW) || sW < 0)             { sW = 3; }
         var syncMs       = parseFloat(etDefSyncMs.text);  if (isNaN(syncMs))                   { syncMs = 0; }
         var maxL         = ddDefMaxLines.selection ? (ddDefMaxLines.selection.index + 1) : 1;
@@ -4561,7 +4796,7 @@ function buildUI(root) {
             onError: function (errMsg, logTxt) {
                 setBusy(false); setProgress(0);
                 setStatus("Failed: " + errMsg, THEME.err);
-                txLog.text = errMsg + (logTxt ? ("\n" + logTxt.substring(0, 600)) : "");
+                txLog.text = errMsg + (logTxt ? ("\n" + logTxt.substring(Math.max(0, logTxt.length - 600))) : "");
             }
         });
     };
