@@ -829,7 +829,10 @@ function applyDictToWords(wordsArr, langCode, settingsObj) {
             rawStart:  w.rawStart,
             rawEnd:    w.rawEnd,
             color_rgb: w.color_rgb,
-            rowBreak:  w.rowBreak
+            rowBreak:  w.rowBreak,
+            cueId:     w.cueId,
+            cueStart:  w.cueStart,
+            cueEnd:    w.cueEnd
         });
     }
     return out;
@@ -1110,7 +1113,10 @@ function prepareWords(rawWords, wordOpts) {
             rawEnd:    (w.rawEnd !== undefined) ? Number(w.rawEnd) : Number(w.end),
             color_rgb: colRgb,
             rowBreak:  Boolean(w.rowBreak),
-            lockColor: Boolean(w.lockColor)
+            lockColor: Boolean(w.lockColor),
+            cueId:     w.cueId,
+            cueStart:  (w.cueStart !== undefined) ? (Number(w.cueStart) + offSec) : undefined,
+            cueEnd:    (w.cueEnd !== undefined) ? (Number(w.cueEnd) + offSec) : undefined
         });
     }
     return out;
@@ -1262,6 +1268,238 @@ function groupLines(words, lineOpts, singleWordMode) {
         }
     }
     return lines;
+}
+
+// -----------------------------------------------------------------------------
+//  SRT PARSER (ES3-safe UTF-8 .srt / pasted cues -> timed words & cues)
+// -----------------------------------------------------------------------------
+function parseSrtTimestamp(tsStr) {
+    var m = trimStr(tsStr).match(/^(?:(\d+):)?(\d{1,2}):(\d{1,2})(?:[,.](\d{1,3}))?$/);
+    if (!m) { return NaN; }
+    var hrs  = m[1] ? parseInt(m[1], 10) : 0;
+    var mins = parseInt(m[2], 10);
+    var secs = parseInt(m[3], 10);
+    var msPadded = m[4] ? (m[4] + "00").substring(0, 3) : "000";
+    var ms = parseInt(msPadded, 10);
+    if (isNaN(hrs) || isNaN(mins) || isNaN(secs) || isNaN(ms)) { return NaN; }
+    return hrs * 3600 + mins * 60 + secs + (ms / 1000.0);
+}
+
+function cleanSrtLineText(rawLine) {
+    var s = String(rawLine || "");
+    s = s.replace(/\{\\[^}]*\}/g, "");
+    s = s.replace(/<[^>]+>/g, "");
+    s = s.replace(/&amp;/gi, "&").replace(/&lt;/gi, "<").replace(/&gt;/gi, ">")
+         .replace(/&quot;/gi, '"').replace(/&#39;|&apos;/gi, "'").replace(/&nbsp;/gi, " ");
+    return trimStr(s.replace(/\s+/g, " "));
+}
+
+function parseSrtContent(srtText, anchorShiftSec) {
+    var shift = isNaN(Number(anchorShiftSec)) ? 0 : Number(anchorShiftSec);
+    var norm = String(srtText || "").replace(/^\uFEFF/, "").replace(/\r\n|\r/g, "\n");
+    var rawLines = norm.split("\n");
+    var tsRe = /^\s*(\S+)\s*-->\s*(\S+)/;
+    var words = [];
+    var cueCount = 0;
+    var i = 0;
+
+    while (i < rawLines.length) {
+        var tm = rawLines[i].match(tsRe);
+        if (!tm) { i++; continue; }
+        var cStart = parseSrtTimestamp(tm[1]);
+        var cEnd   = parseSrtTimestamp(tm[2]);
+        if (isNaN(cStart) || isNaN(cEnd)) { i++; continue; }
+
+        cStart = Math.max(0, cStart + shift);
+        cEnd   = Math.max(cStart + 0.05, cEnd + shift);
+        i++;
+
+        var rows = [];
+        while (i < rawLines.length) {
+            var ln = rawLines[i];
+            if (trimStr(ln) === "") { i++; break; }
+            if (tsRe.test(ln)) { break; }
+            if (/^\s*\d+\s*$/.test(ln) && (i + 1 < rawLines.length) && tsRe.test(rawLines[i + 1])) {
+                break;
+            }
+            var cleaned = cleanSrtLineText(ln);
+            if (cleaned) { rows.push(cleaned); }
+            i++;
+        }
+        if (rows.length === 0) { continue; }
+
+        var cueTokens = [];
+        var totalWeight = 0;
+        for (var r = 0; r < rows.length; r++) {
+            var toks = rows[r].split(/\s+/);
+            for (var tk = 0; tk < toks.length; tk++) {
+                if (!toks[tk]) { continue; }
+                var wt = Math.max(1, toks[tk].length);
+                cueTokens.push({ text: toks[tk], rowBreak: (tk === 0 && r > 0), weight: wt });
+                totalWeight += wt;
+            }
+        }
+        if (cueTokens.length === 0) { continue; }
+
+        cueCount++;
+        var span = Math.max(0.05, cEnd - cStart);
+        var curT = cStart;
+        for (var wi = 0; wi < cueTokens.length; wi++) {
+            var tok = cueTokens[wi];
+            var wDur = (wi === cueTokens.length - 1) ? Math.max(0.04, cEnd - curT) : (span * (tok.weight / totalWeight));
+            var wEnd = (wi === cueTokens.length - 1) ? Math.max(curT + 0.04, cEnd) : (curT + wDur);
+            words.push({
+                word:      tok.text,
+                start:     curT,
+                end:       wEnd,
+                rawStart:  curT,
+                rawEnd:    wEnd,
+                color_rgb: PALETTE[words.length % PALETTE.length],
+                rowBreak:  tok.rowBreak,
+                cueId:     cueCount,
+                cueStart:  cStart,
+                cueEnd:    cEnd
+            });
+            curT = wEnd;
+        }
+    }
+
+    var minT = words.length > 0 ? words[0].cueStart : 0;
+    var maxT = words.length > 0 ? words[words.length - 1].cueEnd : 0;
+    return {
+        ok:       words.length > 0,
+        cues:     cueCount,
+        words:    words,
+        minStart: minT,
+        maxEnd:   maxT
+    };
+}
+
+function formatSrtTimestamp(sec) {
+    var s = Math.max(0, Number(sec) || 0);
+    var totalMs = Math.round(s * 1000);
+    var ms = totalMs % 1000;
+    var totalSec = Math.floor(totalMs / 1000);
+    var secs = totalSec % 60;
+    var totalMin = Math.floor(totalSec / 60);
+    var mins = totalMin % 60;
+    var hrs = Math.floor(totalMin / 60);
+    function pad2(n) { return (n < 10 ? "0" : "") + String(n); }
+    function pad3(n) { return (n < 10 ? "00" : (n < 100 ? "0" : "")) + String(n); }
+    return pad2(hrs) + ":" + pad2(mins) + ":" + pad2(secs) + "," + pad3(ms);
+}
+
+function buildSrtStringFromCues(cues) {
+    var out = [];
+    for (var i = 0; i < cues.length; i++) {
+        var c = cues[i];
+        var txt = trimStr(String(c.text || "").replace(/\r\n|\r|\n/g, " ").replace(/\s+/g, " "));
+        if (!txt) { continue; }
+        var t0 = Math.max(0, Number(c.start) || 0);
+        var t1 = Math.max(t0 + 0.05, Number(c.end) || (t0 + 0.5));
+        out.push((out.length + 1) + "\n" + formatSrtTimestamp(t0) + " --> " + formatSrtTimestamp(t1) + "\n" + txt);
+    }
+    return out.length > 0 ? (out.join("\n\n") + "\n") : "";
+}
+
+function collectTimelineSrtCues(comp) {
+    if (!comp) { return []; }
+    var grpLayers = [];
+    var standalone = [];
+    var hybridChildrenByParent = {};
+
+    for (var i = 1; i <= comp.numLayers; i++) {
+        var lyr = comp.layer(i);
+        if (!lyr || !lyr.name || lyr.name.indexOf("ACAP_") !== 0) { continue; }
+        if (lyr.name === "ACAP_SAFE_GUIDE") { continue; }
+        if (lyr.name.indexOf("ACAP_GRP_") === 0) {
+            grpLayers.push(lyr);
+            continue;
+        }
+        var pIdx = 0;
+        try {
+            if (lyr.parent && lyr.parent.name && lyr.parent.name.indexOf("ACAP_GRP_") === 0) {
+                pIdx = lyr.parent.index;
+            }
+        } catch (e0) {}
+        if (pIdx > 0) {
+            if (!hybridChildrenByParent[pIdx]) { hybridChildrenByParent[pIdx] = []; }
+            hybridChildrenByParent[pIdx].push(lyr);
+        } else if (isCaptionTextLayer(lyr)) {
+            standalone.push(lyr);
+        }
+    }
+
+    var cues = [];
+    if (grpLayers.length > 0) {
+        grpLayers.sort(function (a, b) {
+            if (Math.abs(a.inPoint - b.inPoint) > 0.001) { return a.inPoint - b.inPoint; }
+            return a.index - b.index;
+        });
+        for (var gi = 0; gi < grpLayers.length; gi++) {
+            var grp = grpLayers[gi];
+            var kids = hybridChildrenByParent[grp.index] || [];
+            kids.sort(function (a, b) { return a.index - b.index; });
+            var parts = [];
+            for (var ki = 0; ki < kids.length; ki++) {
+                try {
+                    var kd = kids[ki].property("ADBE Text Properties").property("ADBE Text Document").value;
+                    var kt = trimStr(String(kd.text || "").replace(/\r\n|\r|\n/g, " ").replace(/\s+/g, " "));
+                    if (kt) { parts.push(kt); }
+                } catch (eK) {}
+            }
+            if (parts.length > 0) {
+                cues.push({ start: grp.inPoint, end: grp.outPoint, text: parts.join(" ") });
+            }
+        }
+    }
+    if (standalone.length > 0) {
+        standalone.sort(function (a, b) {
+            if (Math.abs(a.inPoint - b.inPoint) > 0.001) { return a.inPoint - b.inPoint; }
+            return a.index - b.index;
+        });
+        for (var si = 0; si < standalone.length; si++) {
+            var sl = standalone[si];
+            try {
+                var sd = sl.property("ADBE Text Properties").property("ADBE Text Document").value;
+                var st = trimStr(String(sd.text || "").replace(/\r\n|\r|\n/g, " ").replace(/\s+/g, " "));
+                if (st) { cues.push({ start: sl.inPoint, end: sl.outPoint, text: st }); }
+            } catch (eS) {}
+        }
+    }
+    cues.sort(function (a, b) { return a.start - b.start; });
+    return cues;
+}
+
+function pickSrtSaveFile(defaultFileName) {
+    var defDir = "";
+    try {
+        if (app.project && app.project.file && app.project.file.parent) {
+            defDir = app.project.file.parent.fsName;
+        }
+    } catch (e) {}
+    if (!defDir) {
+        try { defDir = Folder.desktop.fsName; } catch (e2) { defDir = getWorkDir(); }
+    }
+    var suggestedPath = defDir + "\\" + (defaultFileName || "captions.srt");
+    var f = null;
+    try {
+        var seed = new File(suggestedPath);
+        if (typeof seed.saveDlg === "function") {
+            f = seed.saveDlg("Export SRT Subtitle File", "SRT Subtitles:*.srt;All Files:*.*");
+        }
+    } catch (e3) {}
+    if (!f) {
+        try {
+            if (typeof File.saveDialog === "function") {
+                f = File.saveDialog("Export SRT Subtitle File", "*.srt;*.SRT");
+            }
+        } catch (e4) {}
+    }
+    if (!f) { return null; }
+    var p = f.fsName || String(f);
+    if (!/\.srt$/i.test(p)) { p += ".srt"; }
+    return new File(p);
 }
 
 function setWordAnchorGrouping(layer) {
@@ -2268,11 +2506,49 @@ function toggleSafeZoneGuide(comp) {
     return true;
 }
 
-function generateForTargets(comp, targetSpec, rawWords, style, cacheKey, onProgress) {
+function groupCueBlocks(words) {
+    var lines = [];
+    var curCue = null;
+    var curWords = [];
+    var cStart = 0, cEnd = 0;
+
+    function flushCue() {
+        if (curWords.length === 0) { return; }
+        lines.push({ words: curWords, start: cStart, end: Math.max(cStart + 0.05, cEnd) });
+        curWords = [];
+    }
+
+    for (var i = 0; i < words.length; i++) {
+        var w = words[i];
+        var cid = (w.cueId !== undefined) ? w.cueId : (i + 1);
+        if (curCue !== null && cid !== curCue) { flushCue(); }
+        if (curWords.length === 0) {
+            curCue = cid;
+            cStart = (w.cueStart !== undefined) ? w.cueStart : w.start;
+            cEnd   = (w.cueEnd !== undefined) ? w.cueEnd : w.end;
+        }
+        curWords.push(w);
+    }
+    flushCue();
+
+    for (var j = 0; j < lines.length - 1; j++) {
+        if (lines[j].end > lines[j + 1].start) {
+            lines[j].end = Math.max(lines[j].start + 0.05, lines[j + 1].start - 0.01);
+        }
+    }
+    return lines;
+}
+
+function generateForTargets(comp, targetSpec, rawWords, style, cacheKey, onProgress, preserveCueGroups) {
     var createdRoots = [];
     var isHybrid = (style.generationMode === "hybrid");
-    var singleWordGrouping = !isHybrid && (style.word.mode === "single_word");
+    var singleWordGrouping = !isHybrid && !preserveCueGroups && (style.word.mode === "single_word");
     var wordsAll = prepareWords(rawWords, style.word);
+
+    function buildLines(wordList) {
+        if (preserveCueGroups) { return groupCueBlocks(wordList); }
+        return groupLines(wordList, style.line, singleWordGrouping);
+    }
 
     function emitBlock(ld, idx, anchorTarget, prevTail) {
         app.beginUndoGroup("AutoCaption Block " + (idx + 1));
@@ -2305,17 +2581,21 @@ function generateForTargets(comp, targetSpec, rawWords, style, cacheKey, onProgr
                 var mid = (w.start + w.end) * 0.5;
                 if (mid >= lStart - 0.05 && mid <= lEnd + 0.05) {
                     sliceWords.push({
-                        word: w.word,
-                        start: Math.max(lStart, w.start),
-                        end: Math.min(lEnd, Math.max(lStart + 0.05, w.end)),
-                        rawStart: w.rawStart,
-                        rawEnd: w.rawEnd,
-                        color_rgb: w.color_rgb
+                        word:      w.word,
+                        start:     Math.max(lStart, w.start),
+                        end:       Math.min(lEnd, Math.max(lStart + 0.05, w.end)),
+                        rawStart:  w.rawStart,
+                        rawEnd:    w.rawEnd,
+                        color_rgb: w.color_rgb,
+                        rowBreak:  w.rowBreak,
+                        cueId:     w.cueId,
+                        cueStart:  (w.cueStart !== undefined) ? Math.max(lStart, w.cueStart) : undefined,
+                        cueEnd:    (w.cueEnd !== undefined) ? Math.min(lEnd, Math.max(lStart + 0.05, w.cueEnd)) : undefined
                     });
                 }
             }
             if (sliceWords.length === 0) { continue; }
-            var bLines = groupLines(sliceWords, style.line, singleWordGrouping);
+            var bLines = buildLines(sliceWords);
             var batchTail = null;
             for (var bli = 0; bli < bLines.length; bli++) {
                 batchTail = emitBlock(bLines[bli], globalIdx++, (bli === 0 ? targetLyr : null), batchTail);
@@ -2335,7 +2615,7 @@ function generateForTargets(comp, targetSpec, rawWords, style, cacheKey, onProgr
                 if (wMid >= wa0 - 0.05 && wMid <= wa1 + 0.05) { filteredWords.push(ww); }
             }
         }
-        var lines = groupLines(filteredWords, style.line, singleWordGrouping);
+        var lines = buildLines(filteredWords);
         var prevTail = null;
         for (var i = 0; i < lines.length; i++) {
             if (onProgress) { onProgress(i + 1, lines.length); }
@@ -2719,6 +2999,7 @@ function buildUI(root) {
         settings: loadUserSettings(),
         comps: [],          // Array of CompItem matching ddComp indices
         targetEntries: [],  // { kind: "entire"|"work_area"|"batch"|"layer", layer: Layer|null }
+        sourceMode: "layer",// "layer" | "srt"
         cachedWords: null,
         cachedKey: "",
         cachedPath: "",
@@ -3037,7 +3318,7 @@ function buildUI(root) {
     //  SCREEN 1: CAPTIONS   (1 Source -> 2 Style -> 3 Generate)
     // =========================================================================
 
-    // ---- 1. SOURCE ----
+    // ---- 1. SOURCE (1. Layer / Speech  |  2. Import SRT) ----
     var cSource = addCard(screenCaptions, 1, "SOURCE");
 
     var btnSafeGuide = cSource.head.add("button", undefined, "Safe Guide");
@@ -3046,7 +3327,27 @@ function buildUI(root) {
     styleButton(btnSafeGuide, "ghost");
     btnSafeGuide.helpTip = "Toggle the non-rendering ACAP_SAFE_GUIDE overlay (Reels/Shorts UI zones)";
 
-    var rowComp = addRow(cSource, "Comp", 50);
+    var sourceNav = addSegmented(cSource, [
+        { key: "layer", label: "1. Layer / Speech" },
+        { key: "srt",   label: "2. Import SRT"     }
+    ], function (key) { switchSourceMode(key); });
+
+    var sourceStack = cSource.add("group");
+    setStack(sourceStack);
+    sourceStack.alignment     = ["fill", "top"];
+    sourceStack.alignChildren = ["fill", "top"];
+    sourceStack.margins       = 0;
+    sourceStack.spacing       = 0;
+
+    // Source 1: Layer, Sync, Speech Language, Model
+    var srcPageLayer = sourceStack.add("group");
+    srcPageLayer.orientation   = "column";
+    srcPageLayer.alignChildren = ["fill", "top"];
+    srcPageLayer.alignment     = ["fill", "top"];
+    srcPageLayer.spacing       = 6;
+    srcPageLayer.margins       = 0;
+
+    var rowComp = addRow(srcPageLayer, "Comp", 50);
     var ddComp = addDropdown(rowComp, []);
     ddComp.alignment = ["fill", "center"];
     styleField(ddComp);
@@ -3055,13 +3356,13 @@ function buildUI(root) {
     styleButton(btnSync, "secondary");
     btnSync.helpTip = "Detect active composition and selected timeline layer(s)";
 
-    var rowLayer = addRow(cSource, "Layer", 50);
+    var rowLayer = addRow(srcPageLayer, "Layer", 50);
     var ddLayer = addDropdown(rowLayer, []);
     ddLayer.alignment = ["fill", "center"];
     styleField(ddLayer);
     ddLayer.helpTip = "Where captions are placed and which audio is transcribed";
 
-    var rowLang = addRow(cSource, "Speech", 50);
+    var rowLang = addRow(srcPageLayer, "Speech", 50);
     var ddLang = addDropdown(rowLang, langLabels);
     ddLang.alignment = ["fill", "center"];
     styleField(ddLang);
@@ -3070,9 +3371,77 @@ function buildUI(root) {
     styleField(ddModel);
     ddModel.helpTip = "Whisper model size (bigger = slower, usually more accurate)";
 
-    var lblSourceInfo = cSource.add("statictext", undefined, "Open a comp or select a layer, then click Sync.", { multiline: true });
+    var lblSourceInfo = srcPageLayer.add("statictext", undefined, "Open a comp or select a layer, then click Sync.", { multiline: true });
     lblSourceInfo.preferredSize = [260, 24];
     styleLabel(lblSourceInfo, THEME.faint, 8, false);
+
+    // Source 2: SRT Browse, Load, Clear, Sync
+    var srcPageSrt = sourceStack.add("group");
+    srcPageSrt.orientation   = "column";
+    srcPageSrt.alignChildren = ["fill", "top"];
+    srcPageSrt.alignment     = ["fill", "top"];
+    srcPageSrt.spacing       = 5;
+    srcPageSrt.margins       = 0;
+    srcPageSrt.visible       = false;
+
+    var rowSrtFile = addRow(srcPageSrt, "SRT", 32);
+    var etSrtPath = rowSrtFile.add("edittext", undefined, "");
+    etSrtPath.alignment = ["fill", "center"];
+    styleField(etSrtPath);
+    etSrtPath.helpTip = "Path to a UTF-8 .srt file (or paste SRT text below)";
+
+    var btnSrtBrowse = rowSrtFile.add("button", undefined, "Browse...");
+    btnSrtBrowse.preferredSize = [60, 22];
+    styleButton(btnSrtBrowse, "secondary");
+    btnSrtBrowse.helpTip = "Pick an .srt file from disk and load it";
+
+    var btnSrtLoad = rowSrtFile.add("button", undefined, "Load");
+    btnSrtLoad.preferredSize = [38, 22];
+    styleButton(btnSrtLoad, "ghost");
+    btnSrtLoad.helpTip = "Load the .srt file path shown in the box";
+
+    var btnSrtClearText = rowSrtFile.add("button", undefined, "Clear");
+    btnSrtClearText.preferredSize = [40, 22];
+    styleButton(btnSrtClearText, "ghost");
+    btnSrtClearText.helpTip = "Clear the loaded SRT path and text";
+
+    var btnSrtSync = rowSrtFile.add("button", undefined, "Sync");
+    btnSrtSync.preferredSize = [42, 22];
+    styleButton(btnSrtSync, "secondary");
+    btnSrtSync.helpTip = "Sync active composition and selected timeline layer";
+
+    var etSrtContent = srcPageSrt.add("edittext", undefined, "", { multiline: true, scrollable: true });
+    etSrtContent.preferredSize.height = 58;
+    etSrtContent.alignment            = ["fill", "top"];
+    styleField(etSrtContent, 9);
+    etSrtContent.helpTip = "Loaded SRT content (or paste SRT cues directly here to skip Whisper)";
+
+    var rowSrtTiming = addRow(srcPageSrt, "Anchor", 44);
+    var ddSrtAnchor = addDropdown(rowSrtTiming, [
+        "Comp Start (0s)",
+        "Selected Layer In-Point",
+        "Current Playhead (CTI)"
+    ]);
+    ddSrtAnchor.selection = 0;
+    ddSrtAnchor.alignment = ["fill", "center"];
+    styleField(ddSrtAnchor);
+    var ddSrtCueMode = addDropdown(rowSrtTiming, [
+        "Keep SRT Cues",
+        "Re-group by Style"
+    ]);
+    ddSrtCueMode.selection = 0;
+    ddSrtCueMode.preferredSize.width = 114;
+    styleField(ddSrtCueMode);
+
+    var rowSrtMeta = addRow(srcPageSrt, null);
+    var chkSrtApplyDict = addChip(rowSrtMeta, "Dict", true, "Apply hinglish_dict.json replacements to imported SRT words");
+    var lblSrtTarget = rowSrtMeta.add("statictext", undefined, "Target: [Sync]");
+    lblSrtTarget.alignment = ["fill", "center"];
+    styleLabel(lblSrtTarget, THEME.dim, 8, false);
+
+    var lblSrtParseInfo = srcPageSrt.add("statictext", undefined, "Browse or paste .srt to skip Whisper.", { multiline: false });
+    lblSrtParseInfo.alignment = ["fill", "top"];
+    styleLabel(lblSrtParseInfo, THEME.faint, 8, false);
 
     // ---- 2. STYLE ----
     var cStyle = addCard(screenCaptions, 2, "STYLE");
@@ -3164,6 +3533,11 @@ function buildUI(root) {
     btnClear.preferredSize.height = 26;
     styleButton(btnClear, "secondary");
     btnClear.helpTip = "Remove all ACAP_* caption layers from the selected comp";
+
+    var btnExportSrt = rowSecondary.add("button", undefined, "Export SRT");
+    btnExportSrt.preferredSize.height = 26;
+    styleButton(btnExportSrt, "secondary");
+    btnExportSrt.helpTip = "Save captions as an .srt subtitle file (browse for location)";
 
     var btnCancel = rowSecondary.add("button", undefined, "Cancel");
     btnCancel.preferredSize.height = 26;
@@ -3514,6 +3888,7 @@ function buildUI(root) {
     //  UI HELPERS
     // -------------------------------------------------------------------------
     function safeLayout() {
+        try { sourceStack.layout.layout(true); } catch (eS) {}
         try { settingsStack.layout.layout(true); } catch (e0) {}
         try { viewStack.layout.layout(true); } catch (e1) {}
         try { w.layout.layout(true); } catch (e) {}
@@ -3544,8 +3919,13 @@ function buildUI(root) {
         setButtonEnabled(btnRestyle, !isBusy);
         setButtonEnabled(btnSync, !isBusy);
         setButtonEnabled(btnClear, !isBusy);
+        setButtonEnabled(btnExportSrt, !isBusy);
         setButtonEnabled(btnCancel, isBusy);
-        btnGenerate.text = isBusy ? "WORKING..." : "GENERATE CAPTIONS";
+        setButtonEnabled(btnSrtBrowse, !isBusy);
+        setButtonEnabled(btnSrtLoad, !isBusy);
+        setButtonEnabled(btnSrtClearText, !isBusy);
+        setButtonEnabled(btnSrtSync, !isBusy);
+        btnGenerate.text = isBusy ? "WORKING..." : (ST.sourceMode === "srt" ? "GENERATE FROM SRT" : "GENERATE CAPTIONS");
     }
 
     function getSelectedComp() {
@@ -3700,6 +4080,19 @@ function buildUI(root) {
 
         ddComp.selection = ddComp.items[bestCompIdx];
         populateLayers(ST.comps[bestCompIdx], null);
+        try { syncSrtSummary(); } catch (eSs) {}
+        safeLayout();
+    }
+
+    function switchSourceMode(modeKey) {
+        ST.sourceMode = (modeKey === "srt") ? "srt" : "layer";
+        srcPageLayer.visible = (ST.sourceMode === "layer");
+        srcPageSrt.visible   = (ST.sourceMode === "srt");
+        sourceNav.paint(ST.sourceMode);
+        if (!ST.busy) {
+            btnGenerate.text = (ST.sourceMode === "srt") ? "GENERATE FROM SRT" : "GENERATE CAPTIONS";
+        }
+        if (ST.sourceMode === "srt") { try { syncSrtSummary(); } catch (eS) {} }
         safeLayout();
     }
 
@@ -4436,6 +4829,224 @@ function buildUI(root) {
         return true;
     }
 
+    function getSrtAnchorShiftSec(comp, spec) {
+        var idx = ddSrtAnchor.selection ? ddSrtAnchor.selection.index : 0;
+        if (idx === 1) {
+            if (spec && spec.layer) { return Math.max(0, Number(spec.layer.inPoint) || 0); }
+            if (spec && spec.layers && spec.layers.length > 0) { return Math.max(0, Number(spec.layers[0].inPoint) || 0); }
+            try {
+                if (comp && comp.selectedLayers && comp.selectedLayers.length > 0) {
+                    return Math.max(0, Number(comp.selectedLayers[0].inPoint) || 0);
+                }
+            } catch (e) {}
+        } else if (idx === 2) {
+            try { return comp ? Math.max(0, Number(comp.time) || 0) : 0; } catch (e2) {}
+        }
+        return 0;
+    }
+
+    function updateSrtParseStatus() {
+        var txt = String(etSrtContent.text || "");
+        if (!trimStr(txt)) {
+            lblSrtParseInfo.text = "Browse an .srt file or paste SRT cues above to skip Whisper.";
+            setFg(lblSrtParseInfo, THEME.faint);
+            return null;
+        }
+        var comp = getSelectedComp();
+        var spec = getSelectedTargetSpec();
+        var shift = getSrtAnchorShiftSec(comp, spec);
+        var parsed = parseSrtContent(txt, shift);
+        if (!parsed.ok) {
+            lblSrtParseInfo.text = "No valid SRT cues detected (needs HH:MM:SS,mmm --> HH:MM:SS,mmm).";
+            setFg(lblSrtParseInfo, THEME.err);
+            return parsed;
+        }
+        lblSrtParseInfo.text = "Ready: " + parsed.cues + " cue(s), " + parsed.words.length + " word(s) (" + parsed.minStart.toFixed(1) + "s - " + parsed.maxEnd.toFixed(1) + "s).";
+        setFg(lblSrtParseInfo, THEME.ok);
+        return parsed;
+    }
+
+    function loadSrtFilePath(filePath) {
+        var p = trimStr(filePath);
+        if (!p) { return false; }
+        var f = new File(p);
+        if (!f.exists) {
+            alert("SRT file not found:\n" + p);
+            return false;
+        }
+        try {
+            f.encoding = "UTF-8";
+            if (!f.open("r")) {
+                alert("Could not open SRT file:\n" + p);
+                return false;
+            }
+            var content = f.read();
+            f.close();
+            etSrtPath.text = p;
+            etSrtContent.text = String(content || "").replace(/^\uFEFF/, "").replace(/\r\n|\r/g, "\r\n");
+            var parsed = updateSrtParseStatus();
+            if (parsed && parsed.ok) {
+                setStatus("Loaded SRT: " + parsed.cues + " cues (" + parsed.words.length + " words).");
+            }
+            return true;
+        } catch (e) {
+            alert("Failed to read SRT file:\n" + (e.message || String(e)));
+            return false;
+        }
+    }
+
+    function syncSrtSummary() {
+        var comp = getSelectedComp();
+        var spec = getSelectedTargetSpec();
+        if (!comp) {
+            lblSrtTarget.text = "No comp (click Sync)";
+        } else if (spec.kind === "entire") {
+            lblSrtTarget.text = fitText(comp.name + " -> Entire", 28);
+        } else if (spec.kind === "work_area") {
+            lblSrtTarget.text = fitText(comp.name + " -> Work Area", 28);
+        } else if (spec.kind === "batch") {
+            lblSrtTarget.text = fitText(comp.name + " -> Batch (" + spec.layers.length + ")", 28);
+        } else if (spec.layer) {
+            lblSrtTarget.text = fitText(comp.name + " -> " + spec.layer.name, 28);
+        }
+        updateSrtParseStatus();
+    }
+
+    function buildSrtCacheKey(comp, spec, srtText) {
+        var tag = spec.kind;
+        if (spec.kind === "layer" && spec.layer) {
+            try { tag = spec.layer.name; } catch (e) { tag = "layer"; }
+        } else if (spec.kind === "batch") {
+            tag = "BATCH_" + spec.layers.length;
+        }
+        var baseId = comp.name + "|" + tag;
+        return sanitizeFileKey(baseId, 28) + "_" + strHash(baseId) + "_srt_" + strHash(srtText);
+    }
+
+    function generateCaptionsFromSrt() {
+        if (ST.comps.length === 0) { syncProjectComps(true); }
+        var comp = getSelectedComp();
+        if (!comp) {
+            alert("No composition selected.\nOpen your project and click Sync.");
+            return false;
+        }
+        var spec = getSelectedTargetSpec();
+        if (spec.kind === "batch" && spec.layers.length === 0) {
+            alert("Batch mode needs 1 or more layers selected in the Timeline.\nSelect your layers and click Sync or Generate.");
+            return false;
+        }
+
+        var srtTxt = String(etSrtContent.text || "");
+        if (!trimStr(srtTxt) && trimStr(etSrtPath.text)) {
+            loadSrtFilePath(etSrtPath.text);
+            srtTxt = String(etSrtContent.text || "");
+        }
+        var shift = getSrtAnchorShiftSec(comp, spec);
+        var parsed = parseSrtContent(srtTxt, shift);
+        if (!parsed.ok) {
+            alert("No valid SRT subtitle cues found.\nBrowse an .srt file or paste cues in the format:\n\n1\n00:00:00,000 --> 00:00:02,000\nYour caption text");
+            updateSrtParseStatus();
+            return false;
+        }
+
+        var words = parsed.words;
+        if (chkSrtApplyDict.value) {
+            words = applyDictToWords(words, "hinglish", ST.settings);
+        }
+
+        var keepCueLines = !ddSrtCueMode.selection || (ddSrtCueMode.selection.index === 0);
+        var style = readCurrentStyle();
+        var srtKey = buildSrtCacheKey(comp, spec, trimStr(srtTxt));
+        txLog.text = "";
+        setProgress(10);
+        setStatus("Creating captions from SRT (" + parsed.cues + " cues)...", THEME.warn);
+
+        try {
+            var count = generateForTargets(comp, spec, words, style, srtKey, function (cur, tot) {
+                setProgress(10 + Math.round((cur / tot) * 90));
+            }, keepCueLines);
+            ST.cachedWords = words;
+            ST.cachedKey   = srtKey;
+            ST.cachedPath  = "";
+            setProgress(100);
+            setStatus("Done! " + count + " layer(s) created from SRT.");
+            txLog.text = "Created " + count + " layer(s) from SRT (" + parsed.cues + " cues, " + words.length + " words, " + style.name + ").";
+            syncSrtSummary();
+            return true;
+        } catch (err) {
+            setProgress(0);
+            setStatus("SRT layer error: " + (err.message || String(err)), THEME.err);
+            txLog.text = "SRT error: " + (err.message || String(err));
+            alert("SRT generation error:\n" + (err.message || String(err)));
+            return false;
+        }
+    }
+
+    function exportSrtFromComp() {
+        var comp = getSelectedComp();
+        if (!comp) { alert("Select a composition first."); return false; }
+
+        var cues = collectTimelineSrtCues(comp);
+        if (cues.length === 0) {
+            var style = readCurrentStyle();
+            if (ST.sourceMode === "srt" && trimStr(etSrtContent.text)) {
+                var specSrt = getSelectedTargetSpec();
+                var parsedSrt = parseSrtContent(etSrtContent.text, getSrtAnchorShiftSec(comp, specSrt));
+                if (parsedSrt.ok) {
+                    var sWords = chkSrtApplyDict.value ? applyDictToWords(parsedSrt.words, "hinglish", ST.settings) : parsedSrt.words;
+                    var sPrep = prepareWords(sWords, style.word);
+                    var keepCue = !ddSrtCueMode.selection || (ddSrtCueMode.selection.index === 0);
+                    var sLines = keepCue ? groupCueBlocks(sPrep) : groupLines(sPrep, style.line, (style.generationMode !== "hybrid") && (style.word.mode === "single_word"));
+                    for (var si = 0; si < sLines.length; si++) {
+                        cues.push({ start: sLines[si].start, end: sLines[si].end, text: formatCaptionWordsLayout(sLines[si].words).text });
+                    }
+                }
+            }
+            if (cues.length === 0) {
+                var ctx = getActiveCacheContext();
+                if (ctx && ctx.words && ctx.words.length > 0) {
+                    var cPrep = prepareWords(ctx.words, style.word);
+                    var cLines = groupLines(cPrep, style.line, (style.generationMode !== "hybrid") && (style.word.mode === "single_word"));
+                    for (var ci = 0; ci < cLines.length; ci++) {
+                        cues.push({ start: cLines[ci].start, end: cLines[ci].end, text: formatCaptionWordsLayout(cLines[ci].words).text });
+                    }
+                }
+            }
+        }
+
+        if (cues.length === 0) {
+            alert("No captions found to export.\nGenerate captions on the timeline (or load a cached transcript / SRT) first.");
+            return false;
+        }
+
+        var srtBody = buildSrtStringFromCues(cues);
+        if (!srtBody) {
+            alert("Could not format SRT subtitles (no non-empty caption text).");
+            return false;
+        }
+
+        var outFile = pickSrtSaveFile(sanitizeFileKey(comp.name, 40) + ".srt");
+        if (!outFile) { return false; }
+
+        try {
+            outFile.encoding = "UTF-8";
+            try { outFile.lineFeed = "Unix"; } catch (eLf) {}
+            if (!outFile.open("w")) {
+                alert("Could not open destination file for writing:\n" + outFile.fsName);
+                return false;
+            }
+            outFile.write(srtBody);
+            outFile.close();
+            setProgress(100);
+            setStatus("Exported " + cues.length + " SRT cue(s) -> " + outFile.name);
+            txLog.text = "Exported " + cues.length + " SRT cue(s) to:\n" + outFile.fsName;
+            return true;
+        } catch (eWr) {
+            alert("Failed to write SRT file:\n" + (eWr.message || String(eWr)));
+            return false;
+        }
+    }
+
     // -------------------------------------------------------------------------
     //  EVENTS
     // -------------------------------------------------------------------------
@@ -4489,16 +5100,39 @@ function buildUI(root) {
         alert(
             "AutoCaption v" + VERSION + "\n" +
             "=============================\n\n" +
-            "CAPTIONS TAB (3 steps)\n" +
-            "1. Source: Sync, pick Comp + Layer (Entire Comp, Work Area, Batch or a single layer), Speech language + model.\n" +
+            "CAPTIONS TAB (2 Sources -> Style -> Generate & Export)\n" +
+            "1. Source: switch between [1. Layer / Speech] (pick Comp + Layer, Sync, Speech language & model) or [2. Import SRT] (Browse, Load, Clear, Sync or paste SRT to skip Whisper).\n" +
             "2. Style: Template, word mode, motion, line limits, size, timing nudge and toggles.\n" +
-            "3. Generate: creates ACAP_* text layers. Re-style updates them in place. Clear removes them. Cancel stops a running job.\n\n" +
+            "3. Generate: creates ACAP_* text layers. Re-style updates them in place. Export SRT saves your timeline/cached captions as .srt. Clear removes them.\n\n" +
             "EDIT TEXT TAB\n" +
             "Select any timeline Text Layer -> Load -> edit text (Enter = new line) -> Apply & Regenerate.\n\n" +
             "SETTINGS TAB\n" +
             "Text & Color (fonts, Hindi font, karaoke/stroke colours, prompt, dictionary), Layout (size, gap, lines, position, sync, behaviour) and Engine (language, model, Single/Hybrid engine, pre-flight checks).\n\n" +
             "The status bar at the bottom shows progress, ETA and the result on every tab. Ctrl+Z undoes 1 caption block at a time; Clear removes all."
         );
+    };
+
+    btnSrtBrowse.onClick = function () {
+        var picked = null;
+        try { picked = File.openDialog("Select .srt subtitle file", "*.srt;*.SRT"); } catch (e) {}
+        if (picked) { loadSrtFilePath(picked.fsName || String(picked)); }
+    };
+    btnSrtLoad.onClick = function () {
+        if (!trimStr(etSrtPath.text)) { btnSrtBrowse.onClick(); return; }
+        loadSrtFilePath(etSrtPath.text);
+    };
+    btnSrtClearText.onClick = function () {
+        etSrtPath.text = "";
+        etSrtContent.text = "";
+        updateSrtParseStatus();
+    };
+    etSrtContent.onChange   = function () { updateSrtParseStatus(); };
+    etSrtContent.onChanging = function () { updateSrtParseStatus(); };
+    ddSrtAnchor.onChange    = function () { updateSrtParseStatus(); };
+    btnSrtSync.onClick = function () {
+        syncProjectComps(true);
+        syncSrtSummary();
+        setStatus(ST.comps.length > 0 ? "Synced active comp & layer." : "No composition found.", ST.comps.length > 0 ? THEME.ok : THEME.warn);
     };
 
     btnDefSafePos.onClick = function () {
@@ -4682,6 +5316,10 @@ function buildUI(root) {
         setProgress(0);
     };
 
+    btnExportSrt.onClick = function () {
+        exportSrtFromComp();
+    };
+
     btnRestyle.onClick = function () {
         var comp = getSelectedComp();
         if (!comp) { alert("Select a composition first."); return; }
@@ -4691,6 +5329,10 @@ function buildUI(root) {
             setProgress(100);
             setStatus("Re-styled " + updated + " existing layer(s).");
             txLog.text = "Updated " + updated + " existing ACAP_* layer(s) in-place (" + style.name + "). Ctrl+Z to undo.";
+            return;
+        }
+        if (ST.sourceMode === "srt" && trimStr(etSrtContent.text)) {
+            generateCaptionsFromSrt();
             return;
         }
         var ctx = getActiveCacheContext();
@@ -4711,6 +5353,10 @@ function buildUI(root) {
     };
 
     btnGenerate.onClick = function () {
+        if (ST.sourceMode === "srt") {
+            generateCaptionsFromSrt();
+            return;
+        }
         if (ST.comps.length === 0) { syncProjectComps(true); }
         var ctx = getActiveCacheContext();
         if (!ctx) {
@@ -4810,6 +5456,7 @@ function buildUI(root) {
     syncSettingsToSettingsUI();
     selectDropdownByLangAndModel(ST.settings.defaultLang, ST.settings.defaultModel);
     applyTemplateToControls(STYLE_KEYS[0]);
+    switchSourceMode("layer");
     switchSettingsPage("text");
     switchScreen("captions");
     setProgress(0);
