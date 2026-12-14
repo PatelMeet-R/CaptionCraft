@@ -3000,6 +3000,10 @@ function buildUI(root) {
         comps: [],          // Array of CompItem matching ddComp indices
         targetEntries: [],  // { kind: "entire"|"work_area"|"batch"|"layer", layer: Layer|null }
         sourceMode: "layer",// "layer" | "srt"
+        stagedWords: null,  // Whisper words staged as SRT prior to APPLY TO COMP
+        stagedKey: "",
+        stagedSrtSnapshot: "",
+        hasValidSrt: false,
         cachedWords: null,
         cachedKey: "",
         cachedPath: "",
@@ -3505,17 +3509,31 @@ function buildUI(root) {
     var chkShadow     = addChip(rowChips, "Shadow", true, "Add a soft drop shadow to the captions");
     var chkCache      = addChip(rowChips, "Cache", true, "Re-use the last transcript for this comp/layer instead of re-running Whisper");
 
-    // ---- 3. GENERATE ----
-    var cRun = addCard(screenCaptions, 3, "GENERATE");
+    // ---- 3. GENERATE & APPLY ----
+    var cRun = addCard(screenCaptions, 3, "GENERATE & APPLY");
     cRun.alignment = ["fill", "fill"];
 
-    var lblUndoHint = cRun.head.add("statictext", undefined, "Clear removes all captions");
+    var lblUndoHint = cRun.head.add("statictext", undefined, "Generate SRT -> Apply to Comp");
     lblUndoHint.alignment = ["right", "center"];
     styleLabel(lblUndoHint, THEME.faint, 8, false);
 
-    var btnGenerate = cRun.add("button", undefined, "GENERATE CAPTIONS");
+    var rowPrimaryRun = cRun.add("group");
+    rowPrimaryRun.orientation   = "row";
+    rowPrimaryRun.alignment     = ["fill", "top"];
+    rowPrimaryRun.alignChildren = ["fill", "center"];
+    rowPrimaryRun.spacing       = 6;
+    rowPrimaryRun.margins       = 0;
+
+    var btnGenerate = rowPrimaryRun.add("button", undefined, "GENERATE SRT");
     btnGenerate.preferredSize.height = 34;
     styleButton(btnGenerate, "primary");
+    btnGenerate.helpTip = "Step 1: Transcribe Comp/Layer audio (or load cache) into SRT cues without adding layers yet";
+
+    var btnApply = rowPrimaryRun.add("button", undefined, "APPLY TO COMP");
+    btnApply.preferredSize.height = 34;
+    styleButton(btnApply, "primary");
+    setButtonEnabled(btnApply, false);
+    btnApply.helpTip = "Step 2: Add the generated or imported SRT captions onto the After Effects timeline";
 
     var rowSecondary = cRun.add("group");
     rowSecondary.orientation   = "row";
@@ -3913,6 +3931,14 @@ function buildUI(root) {
         setFg(lblPct, v >= 100 ? THEME.ok : THEME.text);
     }
 
+    function refreshApplyButtonState() {
+        var canApply = !ST.busy && (
+            Boolean(ST.stagedWords && ST.stagedWords.length > 0) ||
+            Boolean(ST.hasValidSrt)
+        );
+        setButtonEnabled(btnApply, canApply);
+    }
+
     function setBusy(isBusy) {
         ST.busy = isBusy;
         setButtonEnabled(btnGenerate, !isBusy);
@@ -3925,7 +3951,8 @@ function buildUI(root) {
         setButtonEnabled(btnSrtLoad, !isBusy);
         setButtonEnabled(btnSrtClearText, !isBusy);
         setButtonEnabled(btnSrtSync, !isBusy);
-        btnGenerate.text = isBusy ? "WORKING..." : (ST.sourceMode === "srt" ? "GENERATE FROM SRT" : "GENERATE CAPTIONS");
+        btnGenerate.text = isBusy ? "WORKING..." : "GENERATE SRT";
+        refreshApplyButtonState();
     }
 
     function getSelectedComp() {
@@ -4089,10 +4116,8 @@ function buildUI(root) {
         srcPageLayer.visible = (ST.sourceMode === "layer");
         srcPageSrt.visible   = (ST.sourceMode === "srt");
         sourceNav.paint(ST.sourceMode);
-        if (!ST.busy) {
-            btnGenerate.text = (ST.sourceMode === "srt") ? "GENERATE FROM SRT" : "GENERATE CAPTIONS";
-        }
         if (ST.sourceMode === "srt") { try { syncSrtSummary(); } catch (eS) {} }
+        refreshApplyButtonState();
         safeLayout();
     }
 
@@ -4848,8 +4873,10 @@ function buildUI(root) {
     function updateSrtParseStatus() {
         var txt = String(etSrtContent.text || "");
         if (!trimStr(txt)) {
-            lblSrtParseInfo.text = "Browse an .srt file or paste SRT cues above to skip Whisper.";
+            lblSrtParseInfo.text = "Browse an .srt file, paste cues, or click GENERATE SRT.";
             setFg(lblSrtParseInfo, THEME.faint);
+            ST.hasValidSrt = false;
+            refreshApplyButtonState();
             return null;
         }
         var comp = getSelectedComp();
@@ -4859,10 +4886,14 @@ function buildUI(root) {
         if (!parsed.ok) {
             lblSrtParseInfo.text = "No valid SRT cues detected (needs HH:MM:SS,mmm --> HH:MM:SS,mmm).";
             setFg(lblSrtParseInfo, THEME.err);
+            ST.hasValidSrt = false;
+            refreshApplyButtonState();
             return parsed;
         }
         lblSrtParseInfo.text = "Ready: " + parsed.cues + " cue(s), " + parsed.words.length + " word(s) (" + parsed.minStart.toFixed(1) + "s - " + parsed.maxEnd.toFixed(1) + "s).";
         setFg(lblSrtParseInfo, THEME.ok);
+        ST.hasValidSrt = true;
+        refreshApplyButtonState();
         return parsed;
     }
 
@@ -4882,11 +4913,14 @@ function buildUI(root) {
             }
             var content = f.read();
             f.close();
+            ST.stagedWords = null;
+            ST.stagedKey   = "";
+            ST.stagedSrtSnapshot = "";
             etSrtPath.text = p;
             etSrtContent.text = String(content || "").replace(/^\uFEFF/, "").replace(/\r\n|\r/g, "\r\n");
             var parsed = updateSrtParseStatus();
             if (parsed && parsed.ok) {
-                setStatus("Loaded SRT: " + parsed.cues + " cues (" + parsed.words.length + " words).");
+                setStatus("Loaded SRT: " + parsed.cues + " cues (" + parsed.words.length + " words). Click APPLY TO COMP.");
             }
             return true;
         } catch (e) {
@@ -4921,6 +4955,137 @@ function buildUI(root) {
         }
         var baseId = comp.name + "|" + tag;
         return sanitizeFileKey(baseId, 28) + "_" + strHash(baseId) + "_srt_" + strHash(srtText);
+    }
+
+    function buildSrtFromWordsForSpec(comp, spec, rawWords, style) {
+        var wordsAll = prepareWords(rawWords, {
+            caps:        false,
+            stripPunct:  Boolean(style.word.stripPunct),
+            neverRepeat: Boolean(style.word.neverRepeat),
+            offsetSec:   0
+        });
+        var singleWordGrouping = (style.generationMode !== "hybrid") && (style.word.mode === "single_word");
+        var cues = [];
+
+        if (spec.kind === "batch" && spec.layers && spec.layers.length > 0) {
+            var sortedTargets = spec.layers.slice().sort(function (a, b) { return a.index - b.index; });
+            for (var bi = 0; bi < sortedTargets.length; bi++) {
+                var targetLyr = sortedTargets[bi];
+                var lStart = Math.max(0, targetLyr.inPoint);
+                var lEnd   = Math.min(comp.duration, targetLyr.outPoint);
+                var sliceWords = [];
+                for (var wi = 0; wi < wordsAll.length; wi++) {
+                    var w = wordsAll[wi];
+                    var mid = (w.start + w.end) * 0.5;
+                    if (mid >= lStart - 0.05 && mid <= lEnd + 0.05) {
+                        sliceWords.push({
+                            word: w.word,
+                            start: Math.max(lStart, w.start),
+                            end: Math.min(lEnd, Math.max(lStart + 0.05, w.end)),
+                            rawStart: w.rawStart,
+                            rawEnd: w.rawEnd,
+                            color_rgb: w.color_rgb
+                        });
+                    }
+                }
+                if (sliceWords.length === 0) { continue; }
+                var bLines = groupLines(sliceWords, style.line, singleWordGrouping);
+                for (var bli = 0; bli < bLines.length; bli++) {
+                    cues.push({
+                        start: bLines[bli].start,
+                        end:   bLines[bli].end,
+                        text:  formatCaptionWordsLayout(bLines[bli].words).text
+                    });
+                }
+            }
+        } else {
+            var filteredWords = wordsAll;
+            if (spec.kind === "work_area") {
+                var wa0 = Math.max(0, comp.workAreaStart);
+                var wa1 = Math.min(comp.duration, wa0 + comp.workAreaDuration);
+                filteredWords = [];
+                for (var wai = 0; wai < wordsAll.length; wai++) {
+                    var ww = wordsAll[wai];
+                    var wMid = (ww.start + ww.end) * 0.5;
+                    if (wMid >= wa0 - 0.05 && wMid <= wa1 + 0.05) { filteredWords.push(ww); }
+                }
+            }
+            var lines = groupLines(filteredWords, style.line, singleWordGrouping);
+            for (var i = 0; i < lines.length; i++) {
+                cues.push({
+                    start: lines[i].start,
+                    end:   lines[i].end,
+                    text:  formatCaptionWordsLayout(lines[i].words).text
+                });
+            }
+        }
+        return { cues: cues, srtText: buildSrtStringFromCues(cues) };
+    }
+
+    function stageGeneratedSrt(comp, spec, rawWords, style, cacheKey, sourceLabel) {
+        var built = buildSrtFromWordsForSpec(comp, spec, rawWords, style);
+        ST.cachedWords = rawWords;
+        ST.cachedKey   = cacheKey;
+        ST.stagedWords = rawWords;
+        ST.stagedKey   = cacheKey;
+
+        etSrtPath.text    = "";
+        etSrtContent.text = built.srtText ? built.srtText.replace(/\n/g, "\r\n") : "";
+        ST.stagedSrtSnapshot = trimStr(etSrtContent.text);
+        if (ddSrtAnchor.items.length > 0) { ddSrtAnchor.selection = ddSrtAnchor.items[0]; }
+        if (ddSrtCueMode.items.length > 0) { ddSrtCueMode.selection = ddSrtCueMode.items[0]; }
+        updateSrtParseStatus();
+        switchSourceMode("srt");
+
+        setProgress(100);
+        setStatus("SRT ready (" + built.cues.length + " cues) - press APPLY TO COMP.", THEME.ok);
+        txLog.text = "SRT generated from " + (sourceLabel || "speech") + " (" + built.cues.length + " cues, " + rawWords.length + " words).\nReview/edit or Export SRT, adjust Style if needed, then press APPLY TO COMP.";
+    }
+
+    function applyCaptionsToComp() {
+        if (ST.comps.length === 0) { syncProjectComps(true); }
+        var comp = getSelectedComp();
+        if (!comp) {
+            alert("No composition selected.\nOpen your project and click Sync.");
+            return false;
+        }
+        var spec = getSelectedTargetSpec();
+        if (spec.kind === "batch" && spec.layers.length === 0) {
+            alert("Batch mode needs 1 or more layers selected in the Timeline.\nSelect your pre-comp/video layers and click Sync.");
+            return false;
+        }
+
+        var useStagedWhisper = Boolean(
+            ST.stagedWords && ST.stagedWords.length > 0 &&
+            ST.stagedSrtSnapshot &&
+            trimStr(etSrtContent.text) === ST.stagedSrtSnapshot
+        );
+
+        if (useStagedWhisper) {
+            var style = readCurrentStyle();
+            txLog.text = "";
+            setStatus("Applying captions to comp...", THEME.warn);
+            setProgress(10);
+            try {
+                var count = generateForTargets(comp, spec, ST.stagedWords, style, ST.stagedKey, function (cur, tot) {
+                    setProgress(10 + Math.round((cur / tot) * 90));
+                });
+                ST.cachedWords = ST.stagedWords;
+                ST.cachedKey   = ST.stagedKey;
+                setProgress(100);
+                setStatus("Done! " + count + " caption layer(s) created.");
+                txLog.text = "Applied " + count + " layer(s) (" + ST.stagedWords.length + " words, " + style.name + ").\nCtrl+Z undoes 1 block; Re-style tweaks style; Clear removes all.";
+                return true;
+            } catch (err) {
+                setProgress(0);
+                setStatus("Layer error: " + (err.message || String(err)), THEME.err);
+                txLog.text = "Layer error: " + (err.message || String(err));
+                alert("Layer apply error:\n" + (err.message || String(err)));
+                return false;
+            }
+        }
+
+        return generateCaptionsFromSrt();
     }
 
     function generateCaptionsFromSrt() {
@@ -5100,10 +5265,10 @@ function buildUI(root) {
         alert(
             "AutoCaption v" + VERSION + "\n" +
             "=============================\n\n" +
-            "CAPTIONS TAB (2 Sources -> Style -> Generate & Export)\n" +
-            "1. Source: switch between [1. Layer / Speech] (pick Comp + Layer, Sync, Speech language & model) or [2. Import SRT] (Browse, Load, Clear, Sync or paste SRT to skip Whisper).\n" +
+            "CAPTIONS TAB (2 Sources -> Style -> Generate SRT -> Apply)\n" +
+            "1. Source: switch between [1. Layer / Speech] (pick Comp + Layer, Sync, Speech language & model) or [2. Import SRT] (Browse, Load, Clear, Sync or review/edit SRT).\n" +
             "2. Style: Template, word mode, motion, line limits, size, timing nudge and toggles.\n" +
-            "3. Generate: creates ACAP_* text layers. Re-style updates them in place. Export SRT saves your timeline/cached captions as .srt. Clear removes them.\n\n" +
+            "3. Actions: click GENERATE SRT to transcribe audio into editable SRT (no layers added yet), optionally edit or Export SRT, then click APPLY TO COMP to build ACAP_* layers. Re-style updates them in place; Clear removes them.\n\n" +
             "EDIT TEXT TAB\n" +
             "Select any timeline Text Layer -> Load -> edit text (Enter = new line) -> Apply & Regenerate.\n\n" +
             "SETTINGS TAB\n" +
@@ -5124,6 +5289,9 @@ function buildUI(root) {
     btnSrtClearText.onClick = function () {
         etSrtPath.text = "";
         etSrtContent.text = "";
+        ST.stagedWords = null;
+        ST.stagedKey = "";
+        ST.stagedSrtSnapshot = "";
         updateSrtParseStatus();
     };
     etSrtContent.onChange   = function () { updateSrtParseStatus(); };
@@ -5331,13 +5499,13 @@ function buildUI(root) {
             txLog.text = "Updated " + updated + " existing ACAP_* layer(s) in-place (" + style.name + "). Ctrl+Z to undo.";
             return;
         }
-        if (ST.sourceMode === "srt" && trimStr(etSrtContent.text)) {
-            generateCaptionsFromSrt();
+        if (ST.stagedWords || (ST.sourceMode === "srt" && trimStr(etSrtContent.text))) {
+            applyCaptionsToComp();
             return;
         }
         var ctx = getActiveCacheContext();
         if (!ctx || !ctx.words) {
-            alert("No existing ACAP_* caption layers or cached transcription found.\nClick GENERATE CAPTIONS first.");
+            alert("No existing ACAP_* caption layers or cached transcription found.\nClick GENERATE SRT first.");
             return;
         }
         if (ctx.spec.kind === "batch" && ctx.spec.layers.length === 0) {
@@ -5352,11 +5520,11 @@ function buildUI(root) {
         txLog.text = "Created " + count + " styled layers cleanly (" + style.name + "). Use Clear to remove all.";
     };
 
+    btnApply.onClick = function () {
+        applyCaptionsToComp();
+    };
+
     btnGenerate.onClick = function () {
-        if (ST.sourceMode === "srt") {
-            generateCaptionsFromSrt();
-            return;
-        }
         if (ST.comps.length === 0) { syncProjectComps(true); }
         var ctx = getActiveCacheContext();
         if (!ctx) {
@@ -5364,7 +5532,7 @@ function buildUI(root) {
             return;
         }
         if (ctx.spec.kind === "batch" && ctx.spec.layers.length === 0) {
-            alert("Batch mode needs 1 or more layers selected in the Timeline.\nSelect your pre-comp/video layers and click Sync or Generate.");
+            alert("Batch mode needs 1 or more layers selected in the Timeline.\nSelect your pre-comp/video layers and click Sync or Generate SRT.");
             return;
         }
 
@@ -5373,14 +5541,8 @@ function buildUI(root) {
         setProgress(4);
 
         if (chkCache.value && ctx.words) {
-            setStatus("Using cached transcript - creating layers...", THEME.warn);
-            var cCount = generateForTargets(ctx.comp, ctx.spec, ctx.words, style, ctx.cacheKey, function (cur, tot) {
-                setProgress(10 + Math.round((cur / tot) * 90));
-            });
             ST.cachedWords = ctx.words; ST.cachedKey = ctx.cacheKey; ST.cachedPath = ctx.cachePath;
-            setProgress(100);
-            setStatus("Done! " + cCount + " caption layers generated.");
-            txLog.text = "Generated " + cCount + " layers from cache (" + style.name + ").\nSelect a layer + Edit Text tab to tweak text, or Re-style anytime.";
+            stageGeneratedSrt(ctx.comp, ctx.spec, ctx.words, style, ctx.cacheKey, "cache");
             return;
         }
 
@@ -5399,7 +5561,7 @@ function buildUI(root) {
         }
 
         setProgress(10);
-        setStatus("Starting AI transcription (" + ctx.langObj.code + ")...", THEME.warn);
+        setStatus("Generating SRT (" + ctx.langObj.code + ")...", THEME.warn);
         txLog.text += "\nAudio: " + audioSpec.modeLabel;
 
         launchAsyncTranscription({
@@ -5426,16 +5588,10 @@ function buildUI(root) {
             onComplete: function (words, logTxt) {
                 try {
                     ST.cachedWords = words; ST.cachedKey = ctx.cacheKey; ST.cachedPath = ctx.cachePath;
-                    setStatus("Creating caption layers...", THEME.ok);
-                    var count = generateForTargets(ctx.comp, ctx.spec, words, style, ctx.cacheKey, function (cur, tot) {
-                        setProgress(92 + Math.round((cur / tot) * 8));
-                    });
-                    setProgress(100);
-                    setStatus("Done! " + count + " caption layer(s) created.");
-                    txLog.text = "Created " + count + " layers (" + words.length + " words, " + ctx.langObj.label + ", " + style.name + ").\nCtrl+Z undoes 1 block; Clear removes all.";
+                    stageGeneratedSrt(ctx.comp, ctx.spec, words, style, ctx.cacheKey, ctx.langObj.label);
                 } catch (err) {
-                    setStatus("Layer error: " + err.message, THEME.err);
-                    txLog.text = "Layer error: " + err.message;
+                    setStatus("SRT stage error: " + err.message, THEME.err);
+                    txLog.text = "SRT stage error: " + err.message;
                 }
                 setBusy(false);
             },
