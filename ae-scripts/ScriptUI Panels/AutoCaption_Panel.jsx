@@ -2,36 +2,29 @@
 //  AutoCaption_Panel.jsx  v4.3.0  (Dark studio UI: Captions | Edit Text | Settings)
 //  Dockable ScriptUI Panel for After Effects 2024+
 // =============================================================================
-
 (function AutoCaptionPanel(thisObj) {
-
 var VERSION       = "4.3.0";
 var PYTHON_EXE    = "C:\\Users\\Asus\\AppData\\Local\\Programs\\Python\\Python311\\python.exe";
 var TRANSCRIBE_PY = "d:\\caption project\\tools\\transcribe.py";
 var DICT_JSON     = "d:\\caption project\\tools\\hinglish_dict.json";
-
 // -----------------------------------------------------------------------------
 //  ES3 HELPERS (ExtendScript has no String.trim, Array.indexOf, Array.isArray)
 // -----------------------------------------------------------------------------
 function isArr(v) {
     return Object.prototype.toString.apply(v) === "[object Array]";
 }
-
 function trimStr(s) {
     return String(s || "").replace(/^\s+|\s+$/g, "");
 }
-
 function arrContains(arr, val) {
     for (var i = 0; i < arr.length; i++) {
         if (arr[i] === val) { return true; }
     }
     return false;
 }
-
 function sanitizeFileKey(s, maxLen) {
     return String(s || "clip").replace(/[^a-zA-Z0-9_\-]/g, "_").substring(0, maxLen || 48);
 }
-
 function strHash(s) {
     var str = String(s || "");
     var h = 5381;
@@ -40,13 +33,11 @@ function strHash(s) {
     }
     return (h >>> 0).toString(36);
 }
-
 function getWorkDir() {
     var base = new Folder(Folder.temp.fsName + "\\AutoCaptionCache");
     if (!base.exists) { base.create(); }
     return base.fsName;
 }
-
 // -----------------------------------------------------------------------------
 //  JSON PARSER + STRINGIFIER (ES3 / ExtendScript safe, strips UTF-8 BOM)
 // -----------------------------------------------------------------------------
@@ -73,7 +64,6 @@ var JSON_AC = (function () {
         }
         return '"' + out + '"';
     }
-
     function stringify(val) {
         if (val === null || val === undefined) { return "null"; }
         var t = typeof val;
@@ -92,12 +82,10 @@ var JSON_AC = (function () {
         }
         return "{" + parts.join(",") + "}";
     }
-
     function parse(raw) {
         var src = String(raw || "");
         if (src.length > 0 && src.charCodeAt(0) === 0xFEFF) { src = src.substring(1); }
         var pos = 0;
-
         function ws() {
             while (pos < src.length) {
                 var c = src.charCodeAt(pos);
@@ -205,10 +193,8 @@ var JSON_AC = (function () {
         if (pos < src.length) { throw new Error("Trailing characters in JSON at pos " + pos); }
         return rootVal;
     }
-
     return { parse: parse, stringify: stringify };
 }());
-
 // -----------------------------------------------------------------------------
 //  STYLE TEMPLATES
 // -----------------------------------------------------------------------------
@@ -221,7 +207,6 @@ var PALETTE = [
     [1.000, 0.000, 1.000], // Magenta
     [1.000, 0.549, 0.000]  // Orange
 ];
-
 var STYLE_KEYS = [
     "Shivam Style (Multi-Color)",
     "Karaoke Highlight",
@@ -239,7 +224,6 @@ var STYLE_KEYS = [
     "Minimal Subtitle",
     "Plain Text (No Style)"
 ];
-
 var WORD_DISPLAY_MODES = [
     { label: "Reveal Word-by-Word",      id: "word_reveal"  },
     { label: "Karaoke Word Highlight",   id: "karaoke"      },
@@ -250,7 +234,6 @@ var WORD_DISPLAY_MODES = [
     { label: "Progressive Color Fill",   id: "prog_color"   },
     { label: "Phrase Fade Sequence",     id: "wave_word"    }
 ];
-
 var ANIM_DEFS = {
     steady:           { label: "Steady (No Motion)",       fade: false },
     overshoot:        { label: "Scale Overshoot",          fade: false, scale: [[120,120],[95,95],[100,100]], scaleT: [0, 0.65, 1], usePopS: true },
@@ -275,7 +258,6 @@ var ANIM_DEFS = {
     rise_scale:       { label: "Rise + Scale In",          fade: true,  pos: [[0,26],[0,0]], posT: [0, 1], scale: [[75,75],[100,100]], scaleT: [0, 1] },
     tilt_slide:       { label: "Tilt Slide Up",            fade: true,  pos: [[0,22],[0,0]], posT: [0, 1], rot: [8, 0], rotT: [0, 1] }
 };
-
 var ANIM_STYLES = (function () {
     var list = [];
     for (var k in ANIM_DEFS) {
@@ -285,9 +267,7 @@ var ANIM_STYLES = (function () {
     }
     return list;
 }());
-
 var MODEL_NAMES = ["tiny", "base", "small", "medium", "large-v3"];
-
 var STYLES = {
     "Shivam Style (Multi-Color)": {
         fontCandidates: ["Montserrat-ExtraBold", "Anton-Regular", "Impact", "Arial-BoldMT"],
@@ -395,14 +375,12 @@ var STYLES = {
         baseColor: [1, 1, 1], hiColor: [1, 1, 1], plain: true
     }
 };
-
 var LANGUAGES = [
     { label: "Hinglish (Roman Hindi)", code: "hinglish" },
     { label: "Hindi (Devanagari)",     code: "hi"       },
     { label: "English",                code: "en"       },
     { label: "Auto Detect",            code: "auto"     }
 ];
-
 // -----------------------------------------------------------------------------
 //  FONT SYSTEM (handles AE 2024+ app.fonts.allFonts 2D FontObject[][] array)
 // -----------------------------------------------------------------------------
@@ -410,24 +388,20 @@ var FALLBACK_FONT_NAMES = [
     "Montserrat-ExtraBold", "Montserrat-Bold", "Anton-Regular", "Impact",
     "BebasNeue-Regular", "Poppins-Bold", "Roboto-Black", "Arial-BoldMT", "ArialMT"
 ];
-
 var HINDI_FONT_CANDIDATES = [
     "NirmalaUI-Bold", "NirmalaUI", "Mangal-Bold", "Mangal",
     "KohinoorDevanagari-Bold", "KohinoorDevanagari-Regular",
     "NotoSansDevanagari-Bold", "NotoSansDevanagari-Regular",
     "Poppins-Bold", "Aparajita-Bold", "Kokila-Bold", "Utsaah-Bold"
 ];
-
 function hasDevanagariText(s) {
     return /[\u0900-\u097F]/.test(String(s || ""));
 }
-
 function isDevanagariCapableFont(entry) {
     if (!entry) { return false; }
     var probe = ((entry.psName || "") + " " + (entry.label || "")).toLowerCase();
     return /nirmala|mangal|devanagari|kohinoor|noto\s*sans\s*deva|aparajita|kokila|utsaah|kruti|mukta|tiro|khand|poppins|hind|kalam|amita|yatra|gotu|modak|baloo|shobhika|sahitya|sakal|lohit|gargi/.test(probe);
 }
-
 function findFontEntryByPs(entries, psName) {
     if (!entries || !psName) { return null; }
     for (var i = 0; i < entries.length; i++) {
@@ -435,7 +409,6 @@ function findFontEntryByPs(entries, psName) {
     }
     return null;
 }
-
 function findAutoDevanagariFont(entries) {
     if (!entries || entries.length === 0) { return null; }
     var idx = findBestFontIndex(entries, HINDI_FONT_CANDIDATES);
@@ -445,7 +418,6 @@ function findAutoDevanagariFont(entries) {
     }
     return null;
 }
-
 function extractFontEntry(fontObj) {
     if (!fontObj || typeof fontObj === "string") { return null; }
     var ps = "", fam = "", sty = "";
@@ -455,7 +427,6 @@ function extractFontEntry(fontObj) {
     if (!fam) { try { if (typeof fontObj.family === "string") { fam = fontObj.family; } } catch (e) {} }
     if (!sty) { try { if (typeof fontObj.style  === "string") { sty = fontObj.style;  } } catch (e) {} }
     if (!ps)  { try { if (typeof fontObj.name   === "string") { ps  = fontObj.name;   } } catch (e) {} }
-
     ps  = trimStr(ps);
     fam = trimStr(fam);
     sty = trimStr(sty);
@@ -463,11 +434,9 @@ function extractFontEntry(fontObj) {
     if (fam === "undefined" || fam === "null") { fam = ""; }
     if (sty === "undefined" || sty === "null") { sty = ""; }
     if (!ps && !fam) { return null; }
-
     var label = fam ? (sty ? (fam + " - " + sty) : fam) : ps;
     return { label: label, psName: ps || fam, fontObj: fontObj };
 }
-
 function loadSystemFonts() {
     var entries = [], seen = {};
     function pushEntry(entry) {
@@ -479,7 +448,6 @@ function loadSystemFonts() {
             entries.push(entry);
         }
     }
-
     try {
         if (app.fonts && app.fonts.allFonts) {
             var all = app.fonts.allFonts;
@@ -497,13 +465,11 @@ function loadSystemFonts() {
             }
         }
     } catch (e) {}
-
     if (entries.length === 0) {
         for (var k = 0; k < FALLBACK_FONT_NAMES.length; k++) {
             pushEntry({ label: FALLBACK_FONT_NAMES[k], psName: FALLBACK_FONT_NAMES[k], fontObj: null });
         }
     }
-
     entries.sort(function (a, b) {
         var al = a.label.toLowerCase();
         var bl = b.label.toLowerCase();
@@ -511,7 +477,6 @@ function loadSystemFonts() {
     });
     return entries;
 }
-
 function findBestFontIndex(entries, candidates) {
     if (!entries || entries.length === 0) { return 0; }
     var i, c, lowC;
@@ -524,17 +489,16 @@ function findBestFontIndex(entries, candidates) {
         }
         // Loose match (handles spaces vs hyphens like Montserrat ExtraBold)
         for (c = 0; c < candidates.length; c++) {
-            lowC = candidates[c].toLowerCase().replace(/[\s\-_]/g, "");
+            lowC = candidates[c].toLowerCase().replace(/[\s\-*]/g, "");
             for (i = 0; i < entries.length; i++) {
-                var lowL = entries[i].label.toLowerCase().replace(/[\s\-_]/g, "");
-                var lowP = entries[i].psName.toLowerCase().replace(/[\s\-_]/g, "");
+                var lowL = entries[i].label.toLowerCase().replace(/[\s\-*]/g, "");
+                var lowP = entries[i].psName.toLowerCase().replace(/[\s\-*]/g, "");
                 if (lowP.indexOf(lowC) !== -1 || lowL.indexOf(lowC) !== -1) { return i; }
             }
         }
     }
     return 0;
 }
-
 // -----------------------------------------------------------------------------
 //  USER SETTINGS (Persistent defaults for font, size, karaoke highlight color)
 // -----------------------------------------------------------------------------
@@ -548,21 +512,17 @@ var KARAOKE_COLOR_PRESETS = [
     { label: "White",       hex: "#FFFFFF" },
     { label: "Custom Hex",  hex: ""        }
 ];
-
 var GENERATION_MODES = [
     { label: "Single Layer (Current)",       id: "single" },
     { label: "Hybrid (Word Layers + Groups)", id: "hybrid" }
 ];
-
 var HYBRID_INPOINT_MODES = [
     { label: "Word Start (Reveal on Audio)", id: "word"  },
     { label: "Group Start (All Visible)",    id: "group" }
 ];
-
 var DEFAULT_SIZE = 140;
 var DEFAULT_POS_Y = 0.90;
 var DEFAULT_WORD_GAP = 1.2;
-
 function getDefaultUserSettings() {
     return {
         defaultFontPs:     "",
@@ -587,13 +547,11 @@ function getDefaultUserSettings() {
         dictPath:          DICT_JSON
     };
 }
-
 function normalizeHexColor(hex, fallback) {
     var clean = trimStr(hex).replace(/^#/, "").toUpperCase();
     if (/^[0-9A-F]{6}$/.test(clean)) { return "#" + clean; }
     return fallback || "#FFD700";
 }
-
 function hexToRgbNorm(hex) {
     var h = normalizeHexColor(hex, "#FFD700").substring(1);
     return [
@@ -602,7 +560,6 @@ function hexToRgbNorm(hex) {
         parseInt(h.substring(4, 6), 16) / 255
     ];
 }
-
 var EDIT_COLOR_PRESETS = [
     { label: "Keep Current / Style", hex: ""        },
     { label: "White",                hex: "#FFFFFF" },
@@ -614,7 +571,6 @@ var EDIT_COLOR_PRESETS = [
     { label: "Orange",               hex: "#FF8C00" },
     { label: "Custom Hex",           hex: null      }
 ];
-
 function rgbNormToHex(rgb) {
     if (!isArr(rgb) || rgb.length < 3) { return "#FFFFFF"; }
     var c = ((Math.round(Math.max(0, Math.min(1, Number(rgb[0]))) * 255) & 0xFF) << 16) |
@@ -622,19 +578,16 @@ function rgbNormToHex(rgb) {
             (Math.round(Math.max(0, Math.min(1, Number(rgb[2]))) * 255) & 0xFF);
     return intColorToHex(c);
 }
-
 function intColorToHex(colorInt) {
     var hex = (colorInt & 0xFFFFFF).toString(16).toUpperCase();
     while (hex.length < 6) { hex = "0" + hex; }
     return "#" + hex;
 }
-
 function getSettingsFile() {
     var dir = new Folder(Folder.userData.fsName + "\\AutoCaption");
     if (!dir.exists) { try { dir.create(); } catch (e) {} }
     return new File(dir.fsName + "\\settings.json");
 }
-
 function loadUserSettings() {
     var def = getDefaultUserSettings();
     try {
@@ -670,7 +623,6 @@ function loadUserSettings() {
     } catch (e) {}
     return def;
 }
-
 function saveUserSettings(settingsObj) {
     try {
         var f = getSettingsFile();
@@ -683,12 +635,10 @@ function saveUserSettings(settingsObj) {
     } catch (e) {}
     return false;
 }
-
 function getActiveDictPath(settingsObj) {
     var p = (settingsObj && typeof settingsObj.dictPath === "string") ? trimStr(settingsObj.dictPath) : "";
     return p || DICT_JSON;
 }
-
 function countDictEntries(reps) {
     var n = 0;
     if (!reps) { return 0; }
@@ -697,7 +647,6 @@ function countDictEntries(reps) {
     }
     return n;
 }
-
 function sortedDictKeys(reps, filterStr) {
     var out = [];
     if (!reps) { return out; }
@@ -712,7 +661,20 @@ function sortedDictKeys(reps, filterStr) {
     out.sort();
     return out;
 }
-
+var _dictFileCache = { path: "", stamp: 0, data: null };
+function cloneDictRes(d) {
+    var c = {
+        ok: d.ok, exists: d.exists, path: d.path, comment: d.comment,
+        initial_prompt: d.initial_prompt, replacements: {}, extraFields: {}, error: d.error
+    };
+    for (var rk in d.replacements) {
+        if (Object.prototype.hasOwnProperty.call(d.replacements, rk)) { c.replacements[rk] = d.replacements[rk]; }
+    }
+    for (var cek in d.extraFields) {
+        if (Object.prototype.hasOwnProperty.call(d.extraFields, cek)) { c.extraFields[cek] = d.extraFields[cek]; }
+    }
+    return c;
+}
 function loadHinglishDict(filePath) {
     var p = trimStr(filePath) || DICT_JSON;
     var res = {
@@ -732,6 +694,12 @@ function loadHinglishDict(filePath) {
             return res;
         }
         res.exists = true;
+        var stamp = 0;
+        try { stamp = f.modified.getTime(); } catch (eM) { stamp = 0; }
+        // Serve from the mtime-keyed memo so per-word application stays cheap
+        if (stamp && _dictFileCache.data && _dictFileCache.path === p && _dictFileCache.stamp === stamp) {
+            return cloneDictRes(_dictFileCache.data);
+        }
         f.encoding = "UTF-8";
         if (!f.open("r")) {
             res.error = "Could not open file for reading.";
@@ -761,12 +729,12 @@ function loadHinglishDict(filePath) {
             }
         }
         res.ok = true;
+        if (stamp) { _dictFileCache = { path: p, stamp: stamp, data: cloneDictRes(res) }; }
     } catch (e) {
         res.error = e.message || String(e);
     }
     return res;
 }
-
 function saveHinglishDict(filePath, dictData) {
     var p = trimStr(filePath) || DICT_JSON;
     try {
@@ -782,13 +750,13 @@ function saveHinglishDict(filePath, dictData) {
         var commentStr = trimStr(dictData.comment) || "Editable Hinglish prompt hints and post-processing word fixes for transcribe.py";
         var promptStr = trimStr(dictData.initial_prompt || "");
         var topParts = [
-            "  \"_comment\": " + JSON_AC.stringify(commentStr),
+            "  \"comment\": " + JSON_AC.stringify(commentStr),
             "  \"initial_prompt\": " + JSON_AC.stringify(promptStr)
         ];
         if (dictData.extraFields && typeof dictData.extraFields === "object") {
             for (var ek in dictData.extraFields) {
                 if (!Object.prototype.hasOwnProperty.call(dictData.extraFields, ek)) { continue; }
-                if (ek === "_comment" || ek === "initial_prompt" || ek === "replacements") { continue; }
+                if (ek === "comment" || ek === "initial_prompt" || ek === "replacements") { continue; }
                 topParts.push("  " + JSON_AC.stringify(ek) + ": " + JSON_AC.stringify(dictData.extraFields[ek]));
             }
         }
@@ -798,6 +766,7 @@ function saveHinglishDict(filePath, dictData) {
         if (f.open("w")) {
             f.write(jsonOut);
             f.close();
+            _dictFileCache.data = null; // invalidate memoized dictionary
             return { ok: true, count: keys.length, path: p };
         }
         return { ok: false, err: "Could not open file for writing: " + p };
@@ -805,7 +774,6 @@ function saveHinglishDict(filePath, dictData) {
         return { ok: false, err: e.message || String(e) };
     }
 }
-
 function applyDictToWords(wordsArr, langCode, settingsObj) {
     if (!wordsArr || wordsArr.length === 0) { return wordsArr; }
     var dInfo = loadHinglishDict(getActiveDictPath(settingsObj));
@@ -815,7 +783,9 @@ function applyDictToWords(wordsArr, langCode, settingsObj) {
     for (var i = 0; i < wordsArr.length; i++) {
         var w = wordsArr[i];
         var txt = String(w.word || "");
-        var m = txt.match(/^([^a-zA-Z0-9_\u0900-\u097f]*)(.*?)([^a-zA-Z0-9_\u0900-\u097f]*)$/);
+        // Match optional leading/trailing punctuation around the core word so
+        // dictionary rules actually fire for normal words (e.g. "lishta," -> "rishta,")
+        var m = txt.match(/^([^a-zA-Z0-9\u0900-\u097f]*)([a-zA-Z0-9\u0900-\u097f]+)([^a-zA-Z0-9\u0900-\u097f]*)$/);
         if (m && m[2]) {
             var hit = dInfo.replacements[m[2].toLowerCase()];
             if (hit && (allowLatin || hasDevanagariText(hit))) {
@@ -830,6 +800,7 @@ function applyDictToWords(wordsArr, langCode, settingsObj) {
             rawEnd:    w.rawEnd,
             color_rgb: w.color_rgb,
             rowBreak:  w.rowBreak,
+            lockColor: Boolean(w.lockColor),
             cueId:     w.cueId,
             cueStart:  w.cueStart,
             cueEnd:    w.cueEnd
@@ -837,7 +808,6 @@ function applyDictToWords(wordsArr, langCode, settingsObj) {
     }
     return out;
 }
-
 function clearCachedTranscripts() {
     var removed = 0;
     try {
@@ -852,16 +822,13 @@ function clearCachedTranscripts() {
     } catch (e) {}
     return removed;
 }
-
 // -----------------------------------------------------------------------------
 //  AUDIO RESOLUTION & AE EXPORT (Pre-Comps, Footage Layers, Entire Comp)
 // -----------------------------------------------------------------------------
 var MEDIA_EXT_RE = /\.(mp4|mov|avi|mkv|mxf|wmv|m4v|flv|webm|wav|mp3|m4a|aac|flac|ogg|aif|aiff)$/i;
-
 function layerHasActiveAudio(lyr) {
     try { return Boolean(lyr && lyr.hasAudio && lyr.audioEnabled); } catch (e) { return false; }
 }
-
 function findDirectFootageMedia(lyr) {
     try {
         if (lyr instanceof AVLayer && lyr.source && !(lyr.source instanceof CompItem) && lyr.source.file) {
@@ -873,7 +840,6 @@ function findDirectFootageMedia(lyr) {
     } catch (e) {}
     return "";
 }
-
 function findNestedCompMedia(comp, timeOffsetAcc) {
     var offset = timeOffsetAcc || 0;
     for (var i = 1; i <= comp.layers.length; i++) {
@@ -892,7 +858,6 @@ function findNestedCompMedia(comp, timeOffsetAcc) {
     }
     return null;
 }
-
 function findAudioOutputTemplate(om) {
     var tpls = [];
     try { tpls = om.templates; } catch (e) { return ""; }
@@ -908,7 +873,6 @@ function findAudioOutputTemplate(om) {
     }
     return "";
 }
-
 function exportCompAudioWav(comp, soloLayers, startTime, endTime, outWavPath) {
     var rq = app.project.renderQueue;
     var prevRenderFlags = [];
@@ -918,21 +882,20 @@ function exportCompAudioWav(comp, soloLayers, startTime, endTime, outWavPath) {
     var rqItem = null;
     var soloApplied = false;
     var dur = Math.max(0.1, endTime - startTime);
-
     var audioSoloList = [];
     if (soloLayers && soloLayers.length) {
         for (var si = 0; si < soloLayers.length; si++) {
             if (layerHasActiveAudio(soloLayers[si])) { audioSoloList.push(soloLayers[si]); }
         }
     }
-
     try {
         for (var q = 1; q <= rq.numItems; q++) {
             var item = rq.item(q);
             prevRenderFlags.push(item.render);
-            if (item.status === RQItemStatus.QUEUED) { item.render = false; }
+            // Unqueue EVERY pre-existing item (incl. DONE items with a lingering
+            // render flag) so rq.render() only renders our temporary audio item.
+            try { item.render = false; } catch (eUnq) {}
         }
-
         if (audioSoloList.length > 0) {
             for (var l = 1; l <= comp.layers.length; l++) {
                 var lyr = comp.layers[l];
@@ -941,32 +904,26 @@ function exportCompAudioWav(comp, soloLayers, startTime, endTime, outWavPath) {
             }
             soloApplied = true;
         }
-
         comp.workAreaStart = Math.max(0, startTime);
         comp.workAreaDuration = Math.min(dur, comp.duration - comp.workAreaStart);
-
         rqItem = rq.items.add(comp);
         try { rqItem.setSettings({ "Time Span": "Work Area Only" }); } catch (e) {}
         try {
             rqItem.timeSpanStart = comp.workAreaStart;
             rqItem.timeSpanDuration = comp.workAreaDuration;
         } catch (e) {}
-
         var om = rqItem.outputModule(1);
         var tplName = findAudioOutputTemplate(om);
         if (!tplName) {
             return { ok: false, err: "No WAV/AIFF Output Module template found in AE." };
         }
         om.applyTemplate(tplName);
-
         var ext = /aif/i.test(tplName) ? ".aif" : ".wav";
         var finalPath = outWavPath.replace(/\.[^\.]+$/, ext);
         var outFile = new File(finalPath);
         if (outFile.exists) { try { outFile.remove(); } catch (e) {} }
         om.file = outFile;
-
         rq.render();
-
         if (!outFile.exists || outFile.length < 100) {
             return { ok: false, err: "AE audio export produced an empty file." };
         }
@@ -994,12 +951,10 @@ function exportCompAudioWav(comp, soloLayers, startTime, endTime, outWavPath) {
         }
     }
 }
-
 function getCompTimeSpanForTarget(comp, targetSpec) {
     var tlStart = 0;
     var tlEnd = comp.duration;
     var soloList = [];
-
     if (targetSpec.kind === "work_area") {
         tlStart = Math.max(0, comp.workAreaStart);
         tlEnd   = Math.min(comp.duration, comp.workAreaStart + comp.workAreaDuration);
@@ -1024,12 +979,10 @@ function getCompTimeSpanForTarget(comp, targetSpec) {
     if (tlEnd <= tlStart) { tlStart = 0; tlEnd = comp.duration; }
     return { start: tlStart, end: tlEnd, soloList: soloList };
 }
-
 function resolveAudioJobInput(comp, targetSpec, workDir) {
     var span = getCompTimeSpanForTarget(comp, targetSpec);
     var tlStart = span.start;
     var tlEnd   = span.end;
-
     // Tier A: Direct un-stretched, un-remapped AV footage layer
     if (targetSpec.kind === "layer" && targetSpec.layer && layerHasActiveAudio(targetSpec.layer)) {
         var lyr = targetSpec.layer;
@@ -1042,7 +995,6 @@ function resolveAudioJobInput(comp, targetSpec, workDir) {
             return { ok: true, inputPath: directPath, trimStart: trimStart, trimDur: trimDur, offset: tlStart, modeLabel: "Direct layer media" };
         }
     }
-
     // Tier B: Universal AE WAV audio render (Pre-Comps, Batch Comp mix, Work Area, Full Comp)
     var wavPath = workDir + "\\ac_audio_" + sanitizeFileKey(comp.name) + ".wav";
     var exported = exportCompAudioWav(comp, span.soloList, tlStart, tlEnd, wavPath);
@@ -1051,7 +1003,6 @@ function resolveAudioJobInput(comp, targetSpec, workDir) {
                     (targetSpec.kind === "work_area" ? "Work Area Audio" : "AE Comp/Layer Audio");
         return { ok: true, inputPath: exported.path, trimStart: 0, trimDur: 0, offset: tlStart, modeLabel: label };
     }
-
     // Tier C: Recursive footage fallback inside nested pre-comp (single layer / entire comp)
     var singleLyr = targetSpec.layer || null;
     var nestedComp = (singleLyr && singleLyr.source instanceof CompItem) ? singleLyr.source : comp;
@@ -1061,22 +1012,18 @@ function resolveAudioJobInput(comp, targetSpec, workDir) {
         var nTrimDur   = Math.max(0.1, tlEnd - tlStart);
         return { ok: true, inputPath: nested.path, trimStart: nTrimStart, trimDur: nTrimDur, offset: tlStart, modeLabel: "Nested footage fallback" };
     }
-
     return { ok: false, err: exported.err || "No audio source found in selected comp/layer." };
 }
-
 // -----------------------------------------------------------------------------
 //  WORDS ENGINE (normalization, casing, per-word color & timing animators)
 // -----------------------------------------------------------------------------
 function stripEdgePunctuation(s) {
-    return trimStr(s).replace(/^[.,;:!?"'\(\)\[\]\-]+|[.,;:!?"'\(\)\[\]\-]+$/g, "").replace(/^[\u0964\u0965]+|[\u0964\u0965]+$/g, "");
+    return trimStr(s).replace(/^[.,;:!?"'\(\)\[\]\-]+|[.,;:!?"'\(\)\[\]\-]+$/g, "").replace(/^[ \u0964\u0965]+|[ \u0964\u0965]+$/g, "");
 }
-
 function colorsEqual(a, b) {
     if (!a || !b) { return false; }
     return Math.abs(a[0] - b[0]) < 0.02 && Math.abs(a[1] - b[1]) < 0.02 && Math.abs(a[2] - b[2]) < 0.02;
 }
-
 function prepareWords(rawWords, wordOpts) {
     var out = [];
     var lastCol = null;
@@ -1088,7 +1035,6 @@ function prepareWords(rawWords, wordOpts) {
         if (wordOpts.stripPunct) { txt = stripEdgePunctuation(txt); }
         if (!txt) { continue; }
         if (wordOpts.caps) { txt = txt.toUpperCase(); }
-
         var colRgb = (isArr(w.color_rgb) && w.color_rgb.length === 3) ? w.color_rgb : null;
         if (!w.lockColor && (!colRgb || (wordOpts.neverRepeat && colorsEqual(colRgb, lastCol)))) {
             var pick = (i + 1) % PALETTE.length;
@@ -1102,7 +1048,6 @@ function prepareWords(rawWords, wordOpts) {
         }
         if (!colRgb) { colRgb = PALETTE[i % PALETTE.length]; }
         lastCol = colRgb;
-
         var t0 = Math.max(0, Number(w.start) + offSec);
         var t1 = Math.max(t0 + 0.05, Number(w.end) + offSec);
         out.push({
@@ -1121,7 +1066,6 @@ function prepareWords(rawWords, wordOpts) {
     }
     return out;
 }
-
 function buildRowsFromTextLines(rawLinesText, baseStart, baseEnd, prevWords) {
     var rawRows = String(rawLinesText || "").split(/\r\n|\r|\n/);
     var parsedRows = [];
@@ -1137,11 +1081,9 @@ function buildRowsFromTextLines(rawLinesText, baseStart, baseEnd, prevWords) {
     }
     var outWords = [];
     if (flatTokens.length === 0) { return outWords; }
-
     var sameCount = (prevWords && prevWords.length === flatTokens.length);
     var span = Math.max(0.1, baseEnd - baseStart);
     var step = span / flatTokens.length;
-
     for (var fi = 0; fi < flatTokens.length; fi++) {
         var tk = flatTokens[fi];
         var refPrev = (prevWords && prevWords.length > 0) ? prevWords[Math.min(prevWords.length - 1, fi)] : null;
@@ -1161,7 +1103,6 @@ function buildRowsFromTextLines(rawLinesText, baseStart, baseEnd, prevWords) {
     }
     return outWords;
 }
-
 // -----------------------------------------------------------------------------
 //  LINES ENGINE (single-word split vs 1-to-N stacked multi-line grouping)
 // -----------------------------------------------------------------------------
@@ -1191,7 +1132,6 @@ function formatCaptionWordsLayout(lineWords) {
     }
     return { text: text, ranges: ranges, rowCount: rows };
 }
-
 function groupLines(words, lineOpts, singleWordMode) {
     var lines = [];
     if (singleWordMode) {
@@ -1205,24 +1145,20 @@ function groupLines(words, lineOpts, singleWordMode) {
         }
         return lines;
     }
-
     var rows = [];
     var cur = [], ls = 0, curChars = 0;
     var maxW = Math.max(1, lineOpts.wpl || 4);
     var maxC = Math.max(8, lineOpts.maxChars || 24);
     var gapLim = isNaN(lineOpts.pause) ? 0.4 : lineOpts.pause;
     var maxRows = Math.max(1, Math.min(3, parseInt(lineOpts.maxLines, 10) || 1));
-
     for (var i = 0; i < words.length; i++) {
         var w = words[i];
         if (cur.length === 0) { ls = w.start; curChars = 0; }
         cur.push({ word: w.word, start: w.start, end: w.end, rawStart: w.rawStart, rawEnd: w.rawEnd, color_rgb: w.color_rgb, rowBreak: false });
         curChars += (cur.length > 1 ? 1 : 0) + w.word.length;
-
         var nextLen = (i + 1 < words.length) ? words[i + 1].word.length : 0;
         var nextGap = (i + 1 < words.length) ? (words[i + 1].start - w.end) : 999;
         var wouldOverflow = (nextLen > 0) && (cur.length >= 2) && (curChars + 1 + nextLen > maxC);
-
         if (cur.length >= maxW || nextGap > gapLim || wouldOverflow) {
             rows.push({ words: cur.slice(), start: ls, end: w.end + 0.12, gapAfter: nextGap });
             cur = [];
@@ -1232,7 +1168,6 @@ function groupLines(words, lineOpts, singleWordMode) {
     if (cur.length > 0) {
         rows.push({ words: cur, start: cur[0].start, end: cur[cur.length - 1].end + 0.15, gapAfter: 999 });
     }
-
     if (maxRows <= 1) {
         lines = rows;
     } else {
@@ -1261,7 +1196,6 @@ function groupLines(words, lineOpts, singleWordMode) {
             rIdx += taken;
         }
     }
-
     for (var j = 0; j < lines.length - 1; j++) {
         if (lines[j].end > lines[j + 1].start) {
             lines[j].end = Math.max(lines[j].start + 0.05, lines[j + 1].start - 0.01);
@@ -1269,7 +1203,6 @@ function groupLines(words, lineOpts, singleWordMode) {
     }
     return lines;
 }
-
 // -----------------------------------------------------------------------------
 //  SRT PARSER (ES3-safe UTF-8 .srt / pasted cues -> timed words & cues)
 // -----------------------------------------------------------------------------
@@ -1284,36 +1217,32 @@ function parseSrtTimestamp(tsStr) {
     if (isNaN(hrs) || isNaN(mins) || isNaN(secs) || isNaN(ms)) { return NaN; }
     return hrs * 3600 + mins * 60 + secs + (ms / 1000.0);
 }
-
 function cleanSrtLineText(rawLine) {
     var s = String(rawLine || "");
-    s = s.replace(/\{\\[^}]*\}/g, "");
+    s = s.replace(/\{\\[^}]\}/g, "");
     s = s.replace(/<[^>]+>/g, "");
-    s = s.replace(/&amp;/gi, "&").replace(/&lt;/gi, "<").replace(/&gt;/gi, ">")
-         .replace(/&quot;/gi, '"').replace(/&#39;|&apos;/gi, "'").replace(/&nbsp;/gi, " ");
+    s = s.replace(/&nbsp;/gi, " ").replace(/&#39;|&apos;/gi, "'")
+         .replace(/&quot;/gi, '"').replace(/&lt;/gi, "<").replace(/&gt;/gi, ">")
+         .replace(/&amp;/gi, "&"); // decode entities (&amp; last so it decodes once)
     return trimStr(s.replace(/\s+/g, " "));
 }
-
 function parseSrtContent(srtText, anchorShiftSec) {
     var shift = isNaN(Number(anchorShiftSec)) ? 0 : Number(anchorShiftSec);
-    var norm = String(srtText || "").replace(/^\uFEFF/, "").replace(/\r\n|\r/g, "\n");
+    var norm = String(srtText || "").replace(/^﻿/, "").replace(/\r\n|\r/g, "\n");
     var rawLines = norm.split("\n");
     var tsRe = /^\s*(\S+)\s*-->\s*(\S+)/;
     var words = [];
     var cueCount = 0;
     var i = 0;
-
     while (i < rawLines.length) {
         var tm = rawLines[i].match(tsRe);
         if (!tm) { i++; continue; }
         var cStart = parseSrtTimestamp(tm[1]);
         var cEnd   = parseSrtTimestamp(tm[2]);
         if (isNaN(cStart) || isNaN(cEnd)) { i++; continue; }
-
         cStart = Math.max(0, cStart + shift);
         cEnd   = Math.max(cStart + 0.05, cEnd + shift);
         i++;
-
         var rows = [];
         while (i < rawLines.length) {
             var ln = rawLines[i];
@@ -1327,7 +1256,6 @@ function parseSrtContent(srtText, anchorShiftSec) {
             i++;
         }
         if (rows.length === 0) { continue; }
-
         var cueTokens = [];
         var totalWeight = 0;
         for (var r = 0; r < rows.length; r++) {
@@ -1340,7 +1268,6 @@ function parseSrtContent(srtText, anchorShiftSec) {
             }
         }
         if (cueTokens.length === 0) { continue; }
-
         cueCount++;
         var span = Math.max(0.05, cEnd - cStart);
         var curT = cStart;
@@ -1363,7 +1290,6 @@ function parseSrtContent(srtText, anchorShiftSec) {
             curT = wEnd;
         }
     }
-
     var minT = words.length > 0 ? words[0].cueStart : 0;
     var maxT = words.length > 0 ? words[words.length - 1].cueEnd : 0;
     return {
@@ -1374,7 +1300,6 @@ function parseSrtContent(srtText, anchorShiftSec) {
         maxEnd:   maxT
     };
 }
-
 function formatSrtTimestamp(sec) {
     var s = Math.max(0, Number(sec) || 0);
     var totalMs = Math.round(s * 1000);
@@ -1388,7 +1313,6 @@ function formatSrtTimestamp(sec) {
     function pad3(n) { return (n < 10 ? "00" : (n < 100 ? "0" : "")) + String(n); }
     return pad2(hrs) + ":" + pad2(mins) + ":" + pad2(secs) + "," + pad3(ms);
 }
-
 function buildSrtStringFromCues(cues) {
     var out = [];
     for (var i = 0; i < cues.length; i++) {
@@ -1401,13 +1325,11 @@ function buildSrtStringFromCues(cues) {
     }
     return out.length > 0 ? (out.join("\n\n") + "\n") : "";
 }
-
 function collectTimelineSrtCues(comp) {
     if (!comp) { return []; }
     var grpLayers = [];
     var standalone = [];
     var hybridChildrenByParent = {};
-
     for (var i = 1; i <= comp.numLayers; i++) {
         var lyr = comp.layer(i);
         if (!lyr || !lyr.name || lyr.name.indexOf("ACAP_") !== 0) { continue; }
@@ -1429,7 +1351,6 @@ function collectTimelineSrtCues(comp) {
             standalone.push(lyr);
         }
     }
-
     var cues = [];
     if (grpLayers.length > 0) {
         grpLayers.sort(function (a, b) {
@@ -1470,7 +1391,6 @@ function collectTimelineSrtCues(comp) {
     cues.sort(function (a, b) { return a.start - b.start; });
     return cues;
 }
-
 function pickSrtSaveFile(defaultFileName) {
     var defDir = "";
     try {
@@ -1486,13 +1406,13 @@ function pickSrtSaveFile(defaultFileName) {
     try {
         var seed = new File(suggestedPath);
         if (typeof seed.saveDlg === "function") {
-            f = seed.saveDlg("Export SRT Subtitle File", "SRT Subtitles:*.srt;All Files:*.*");
+            f = seed.saveDlg("Export SRT Subtitle File", "SRT Subtitles:.srt;All Files:.");
         }
     } catch (e3) {}
     if (!f) {
         try {
             if (typeof File.saveDialog === "function") {
-                f = File.saveDialog("Export SRT Subtitle File", "*.srt;*.SRT");
+                f = File.saveDialog("Export SRT Subtitle File", ".srt;*.SRT");
             }
         } catch (e4) {}
     }
@@ -1501,7 +1421,6 @@ function pickSrtSaveFile(defaultFileName) {
     if (!/\.srt$/i.test(p)) { p += ".srt"; }
     return new File(p);
 }
-
 function setWordAnchorGrouping(layer) {
     try {
         var moreOpts = layer.property("ADBE Text Properties").property("ADBE Text More Options");
@@ -1510,7 +1429,6 @@ function setWordAnchorGrouping(layer) {
         }
     } catch (e) {}
 }
-
 function setEasyEase(prop, keyIdx) {
     try {
         var e = new KeyframeEase(0, 66);
@@ -1525,17 +1443,17 @@ function setEasyEase(prop, keyIdx) {
         prop.setTemporalEaseAtKey(keyIdx, easeArr, easeArr);
     } catch (err) {}
 }
-
 function addIndexSelector(animator, charStart, charEnd) {
     var sel = animator.property("ADBE Text Selectors").addProperty("ADBE Text Selector");
     var adv = sel.property("ADBE Text Range Advanced");
-    try { adv.property("ADBE Text Based On").setValue(1); } catch (e) {}   // 1 = Characters (incl spaces)
+    // "Based On" matchName is ADBE Text Range Type2 (1 = Characters, incl. spaces);
+    // the old "ADBE Text Based On" lookup silently failed and relied on the default.
+    try { adv.property("ADBE Text Range Type2").setValue(1); } catch (e) {}
     adv.property("ADBE Text Range Units").setValue(2);                      // 2 = Index
     sel.property("ADBE Text Index Start").setValue(charStart);
     sel.property("ADBE Text Index End").setValue(charEnd);
     return sel;
 }
-
 function addWordColorAnimators(anims, lineWords, ranges) {
     for (var wi = 0; wi < lineWords.length; wi++) {
         var w = lineWords[wi];
@@ -1546,20 +1464,17 @@ function addWordColorAnimators(anims, lineWords, ranges) {
         ca.property("ADBE Text Animator Properties").addProperty("ADBE Text Fill Color").setValue(w.color_rgb);
     }
 }
-
 function addKaraokeAnimator(anims, lineWords, ranges, wordOpts) {
     var ka = anims.addProperty("ADBE Text Animator");
     ka.name = "KaraokeHighlight";
     var kSel = addIndexSelector(ka, ranges[0].c0, ranges[0].c1);
     var kStart = kSel.property("ADBE Text Index Start");
     var kEnd   = kSel.property("ADBE Text Index End");
-
     var kaProps = ka.property("ADBE Text Animator Properties");
     kaProps.addProperty("ADBE Text Fill Color").setValue(wordOpts.hiColor);
     if (wordOpts.popF > 0 && wordOpts.popS !== 100) {
         kaProps.addProperty("ADBE Text Scale 3D").setValue([wordOpts.popS, wordOpts.popS, 100]);
     }
-
     for (var kw = 0; kw < lineWords.length; kw++) {
         var rg = ranges[kw];
         kStart.setValueAtTime(lineWords[kw].start, rg.c0);
@@ -1570,7 +1485,6 @@ function addKaraokeAnimator(anims, lineWords, ranges, wordOpts) {
         } catch (e) {}
     }
 }
-
 function setKeyframesArr(prop, times, vals, easeAll) {
     for (var i = 0; i < times.length; i++) {
         prop.setValueAtTime(times[i], vals[i]);
@@ -1579,7 +1493,6 @@ function setKeyframesArr(prop, times, vals, easeAll) {
         for (var j = 1; j <= prop.numKeys; j++) { setEasyEase(prop, j); }
     }
 }
-
 function buildScaledTimes(t0, dur, fractions) {
     var out = [];
     for (var i = 0; i < fractions.length; i++) {
@@ -1587,11 +1500,9 @@ function buildScaledTimes(t0, dur, fractions) {
     }
     return out;
 }
-
 function applyMotionSpecToProps(props, animId, t0, dur, popS, resScale) {
     var def = ANIM_DEFS[animId] || ANIM_DEFS.steady;
     var s = resScale || 1;
-
     if (def.scale) {
         var scProp = props.addProperty("ADBE Text Scale 3D");
         var scVals = [];
@@ -1627,32 +1538,27 @@ function applyMotionSpecToProps(props, animId, t0, dur, popS, resScale) {
     }
     return Boolean(def.fade);
 }
-
 function resolveAnimDurationSec(animId, popF, fps, minF) {
     var def = ANIM_DEFS[animId] || ANIM_DEFS.steady;
     var frames = (def.fadeF && def.fadeF > 0) ? def.fadeF : Math.max(minF || 2, popF || 4);
     return frames / fps;
 }
-
 function addWordRevealAnimators(anims, lineWords, ranges, wordOpts, layerInPoint, fps, forceAllFade) {
     var animStyle = wordOpts.animStyle || "steady";
     var def = ANIM_DEFS[animStyle] || ANIM_DEFS.steady;
     var animDur = resolveAnimDurationSec(animStyle, wordOpts.popF, fps, 2);
     var popScale = (wordOpts.popS && wordOpts.popS !== 100) ? wordOpts.popS : 120;
     var hasFade = Boolean(def.fade || forceAllFade);
-
     for (var wi = 0; wi < lineWords.length; wi++) {
         var w = lineWords[wi];
         var rg = ranges[wi];
         var needsMotion = (animStyle !== "steady");
         var needsReveal = (wi > 0) || hasFade;
-
         if (needsMotion || needsReveal) {
             var ma = anims.addProperty("ADBE Text Animator");
             ma.name = animStyle + "_" + wi;
             addIndexSelector(ma, rg.c0, rg.c1);
             var maProps = ma.property("ADBE Text Animator Properties");
-
             if (wi > 0 || hasFade) {
                 var opProp = maProps.addProperty("ADBE Text Opacity");
                 if (wi > 0 && !hasFade) {
@@ -1677,7 +1583,6 @@ function addWordRevealAnimators(anims, lineWords, ranges, wordOpts, layerInPoint
         }
     }
 }
-
 function addActiveScaleAnimator(anims, lineWords, ranges, wordOpts) {
     var aa = anims.addProperty("ADBE Text Animator");
     aa.name = "ActiveWordSpotlight";
@@ -1686,7 +1591,6 @@ function addActiveScaleAnimator(anims, lineWords, ranges, wordOpts) {
     var aEnd   = aSel.property("ADBE Text Index End");
     var popS   = (wordOpts.popS && wordOpts.popS !== 100) ? wordOpts.popS : 120;
     aa.property("ADBE Text Animator Properties").addProperty("ADBE Text Scale 3D").setValue([popS, popS, 100]);
-
     for (var wi = 0; wi < lineWords.length; wi++) {
         var rg = ranges[wi];
         aStart.setValueAtTime(lineWords[wi].start, rg.c0);
@@ -1697,7 +1601,6 @@ function addActiveScaleAnimator(anims, lineWords, ranges, wordOpts) {
         } catch (e) {}
     }
 }
-
 function addTypewriterAnimator(anims, lineWords, ranges) {
     var tw = anims.addProperty("ADBE Text Animator");
     tw.name = "TypewriterReveal";
@@ -1706,7 +1609,6 @@ function addTypewriterAnimator(anims, lineWords, ranges) {
     var twStart = twSel.property("ADBE Text Index Start");
     twSel.property("ADBE Text Index End").setValue(totalChars);
     tw.property("ADBE Text Animator Properties").addProperty("ADBE Text Opacity").setValue(0);
-
     for (var wi = 0; wi < lineWords.length; wi++) {
         var w = lineWords[wi];
         var rg = ranges[wi];
@@ -1719,7 +1621,6 @@ function addTypewriterAnimator(anims, lineWords, ranges) {
         }
     }
 }
-
 function addProgressiveColorAnimators(anims, lineWords, ranges, wordOpts, layerInPoint, fps) {
     for (var wi = 0; wi < lineWords.length; wi++) {
         var w = lineWords[wi];
@@ -1739,14 +1640,13 @@ function addProgressiveColorAnimators(anims, lineWords, ranges, wordOpts, layerI
         opP.setValueAtTime(w.start, 100);
     }
 }
-
 function addFullLineMotionAnimator(layer, wordOpts, fps) {
     var animStyle = wordOpts.animStyle || "steady";
     if (animStyle === "steady") { return; }
     var animDur = resolveAnimDurationSec(animStyle, wordOpts.popF, fps, 3);
     var anims = layer.property("ADBE Text Properties").property("ADBE Text Animators");
     var ma = anims.addProperty("ADBE Text Animator");
-    ma.name = "LineAnim_" + animStyle;
+    ma.name = "LineAnim*" + animStyle;
     ma.property("ADBE Text Selectors").addProperty("ADBE Text Selector");
     var props = ma.property("ADBE Text Animator Properties");
     var t0 = layer.inPoint;
@@ -1758,7 +1658,6 @@ function addFullLineMotionAnimator(layer, wordOpts, fps) {
         opP.setValueAtTime(t0 + animDur, 100);
     }
 }
-
 function applyWordAnimators(layer, lineWords, ranges, wordOpts, fps, resScale) {
     var anims = layer.property("ADBE Text Properties").property("ADBE Text Animators");
     setWordAnchorGrouping(layer);
@@ -1771,7 +1670,6 @@ function applyWordAnimators(layer, lineWords, ranges, wordOpts, fps, resScale) {
         hiColor:    wordOpts.hiColor,
         resScale:   resScale || 1
     };
-
     if (opts.mode === "karaoke") {
         addKaraokeAnimator(anims, lineWords, ranges, opts);
         return;
@@ -1799,7 +1697,6 @@ function applyWordAnimators(layer, lineWords, ranges, wordOpts, fps, resScale) {
         addFullLineMotionAnimator(layer, opts, fps);
     }
 }
-
 function computeResMetrics(comp, style, rowCount) {
     var h = (comp && comp.height > 0) ? comp.height : 1920;
     var resScale = style.resAwareScaling ? (h / 1920.0) : 1.0;
@@ -1822,7 +1719,6 @@ function computeResMetrics(comp, style, rowCount) {
         yPx:        yPx
     };
 }
-
 function encodeAcapMeta(cacheKey, wordsArr, rawSrcStart, rawSrcEnd) {
     var compact = [];
     var rawS = Math.round(Math.max(0, Number(rawSrcStart || 0)) * 1000) / 1000;
@@ -1843,13 +1739,11 @@ function encodeAcapMeta(cacheKey, wordsArr, rawSrcStart, rawSrcEnd) {
     }
     return "ACAP_META:" + JSON_AC.stringify({ k: cacheKey || "", s: rawS, e: rawE, w: compact });
 }
-
 function encodeAcapGroupMeta(cacheKey, groupIdx, rawSrcStart, rawSrcEnd) {
     var rawS = Math.round(Math.max(0, Number(rawSrcStart || 0)) * 1000) / 1000;
     var rawE = Math.round(Math.max(rawS + 0.05, Number(rawSrcEnd || 0.1)) * 1000) / 1000;
     return "ACAP_GRP_META:" + JSON_AC.stringify({ k: cacheKey || "", g: groupIdx || 0, s: rawS, e: rawE });
 }
-
 function parseAcapMeta(layer) {
     var cmt = "";
     try { cmt = trimStr(layer.comment); } catch (e) {}
@@ -1890,7 +1784,6 @@ function parseAcapMeta(layer) {
     }
     return null;
 }
-
 function clearPropKeyframes(prop, defaultVal) {
     try {
         var keepVal = defaultVal;
@@ -1901,7 +1794,6 @@ function clearPropKeyframes(prop, defaultVal) {
         if (keepVal !== undefined) { prop.setValue(keepVal); }
     } catch (e) {}
 }
-
 function applyTransformAnimFromDef(tf, animId, t0, dur, popS, resScale) {
     var defSingle = ANIM_DEFS[animId] || ANIM_DEFS.steady;
     var curPos = tf.property("ADBE Position").value;
@@ -1927,7 +1819,6 @@ function applyTransformAnimFromDef(tf, animId, t0, dur, popS, resScale) {
         setKeyframesArr(tf.property("ADBE Opacity"), [t0, t0 + dur], [0, 100], false);
     }
 }
-
 function clearLayerAnimatorsAndShadow(layer) {
     try {
         var anims = layer.property("ADBE Text Properties").property("ADBE Text Animators");
@@ -1940,7 +1831,6 @@ function clearLayerAnimatorsAndShadow(layer) {
         }
     } catch (e) {}
 }
-
 function applyDocAndShadow(layer, textStr, docFillColor, style, metrics) {
     var fontEntry = style.resolveFontForText ? style.resolveFontForText(textStr) : style.fontEntry;
     var tdProp = layer.property("ADBE Text Properties").property("ADBE Text Document");
@@ -1952,7 +1842,6 @@ function applyDocAndShadow(layer, textStr, docFillColor, style, metrics) {
     }
     try { doc.fontSize = metrics.fontSize; } catch (e) {}
     try { doc.justification = ParagraphJustification.CENTER_JUSTIFY; } catch (e) {}
-
     if (!style.plain || (style.word && style.word.forceColorRgb)) {
         doc.applyFill = true;
         doc.fillColor = docFillColor;
@@ -1972,7 +1861,6 @@ function applyDocAndShadow(layer, textStr, docFillColor, style, metrics) {
         try { doc.applyStroke = false; } catch (e) {}
     }
     tdProp.setValue(doc);
-
     clearLayerAnimatorsAndShadow(layer);
     if (!style.plain && style.line.shadow) {
         try {
@@ -1985,19 +1873,16 @@ function applyDocAndShadow(layer, textStr, docFillColor, style, metrics) {
         } catch (e) {}
     }
 }
-
 function applyStylingToCaptionLayer(comp, layer, ld, style, idx, updatePosition) {
     var fps = comp.frameRate || 30;
     var layout = formatCaptionWordsLayout(ld.words);
     var metrics = computeResMetrics(comp, style, layout.rowCount);
-
     var basePos = [comp.width * 0.5, metrics.yPx];
     var tf = layer.property("ADBE Transform Group");
     clearPropKeyframes(tf.property("ADBE Position"), updatePosition ? basePos : undefined);
     clearPropKeyframes(tf.property("ADBE Scale"), [100, 100]);
     clearPropKeyframes(tf.property("ADBE Rotation"), 0);
     clearPropKeyframes(tf.property("ADBE Opacity"), 100);
-
     if (!style.plain && style.word.mode === "single_word" && style.word.animStyle !== "steady") {
         try {
             var popS = (style.word.popS && style.word.popS !== 100) ? style.word.popS : 120;
@@ -2005,7 +1890,6 @@ function applyStylingToCaptionLayer(comp, layer, ld, style, idx, updatePosition)
             applyTransformAnimFromDef(tf, style.word.animStyle, layer.inPoint, dur, popS, metrics.resScale);
         } catch (e) {}
     }
-
     var docFillColor = style.word.forceColorRgb || style.word.baseColor;
     if (!style.word.forceColorRgb && !style.plain) {
         if (style.word.mode === "single_word" && style.word.multiColor) {
@@ -2017,24 +1901,21 @@ function applyStylingToCaptionLayer(comp, layer, ld, style, idx, updatePosition)
         }
     }
     applyDocAndShadow(layer, layout.text, docFillColor, style, metrics);
-
     if (!style.plain && style.word.mode !== "single_word") {
         applyWordAnimators(layer, ld.words, layout.ranges, style.word, fps, metrics.resScale);
     }
     return metrics;
 }
-
 function createCaptionLayer(comp, ld, style, idx, anchorTarget, prevLayer, cacheKey) {
     var fps = comp.frameRate || 30;
     var inF = Math.round(ld.start * fps);
     var outF = Math.round(ld.end * fps);
     if (outF <= inF) { outF = inF + 2; }
-
     var layout = formatCaptionWordsLayout(ld.words);
     var layer = comp.layers.addText(layout.text);
     var numStr = (idx + 1) < 10 ? ("0" + (idx + 1)) : String(idx + 1);
     var cleanPreview = layout.text.replace(/\r/g, " ").substring(0, 18);
-    layer.name = "ACAP_" + numStr + "_" + cleanPreview;
+    layer.name = "ACAP_" + numStr + "*" + cleanPreview;
     layer.label = 11;
     layer.inPoint = inF / fps;
     layer.outPoint = outF / fps;
@@ -2042,7 +1923,6 @@ function createCaptionLayer(comp, ld, style, idx, anchorTarget, prevLayer, cache
         var genShift = (ld.words.length > 0 && ld.words[0].rawStart !== undefined) ? (ld.words[0].start - ld.words[0].rawStart) : 0;
         layer.comment = encodeAcapMeta(cacheKey, ld.words, Math.max(0, ld.start - genShift), Math.max(0.05, ld.end - genShift));
     } catch (e) {}
-
     // Place ABOVE selected comp layer in timeline stack
     try {
         if (anchorTarget) {
@@ -2051,13 +1931,10 @@ function createCaptionLayer(comp, ld, style, idx, anchorTarget, prevLayer, cache
             layer.moveAfter(prevLayer);
         }
     } catch (e) {}
-
     applyStylingToCaptionLayer(comp, layer, ld, style, idx, true);
     return layer;
 }
-
 var HYBRID_GROUP_LABELS = [11, 9, 10, 14];
-
 function computeHybridWordTiming(w, grpIn, grpOut, style, fps) {
     var mode = style.word.mode;
     var simultaneous = (mode === "karaoke" || mode === "active_scale" || mode === "prog_color" || mode === "full_line");
@@ -2072,7 +1949,6 @@ function computeHybridWordTiming(w, grpIn, grpOut, style, fps) {
     }
     return { inPoint: inPt, outPoint: outPt };
 }
-
 function layoutHybridGroupWords(wordEntries, metrics) {
     if (!wordEntries || wordEntries.length === 0) { return; }
     var rows = [];
@@ -2093,11 +1969,9 @@ function layoutHybridGroupWords(wordEntries, metrics) {
         curRow.push({ layer: ent.layer, width: wWidth, cx: cx, cy: cy });
     }
     if (curRow.length > 0) { rows.push(curRow); }
-
     var spaceW = Math.max(8, Math.round(metrics.fontSize * 0.28));
     var rowStepY = Math.round(metrics.fontSize * 1.18);
     var rowCount = rows.length;
-
     for (var ri = 0; ri < rowCount; ri++) {
         var row = rows[ri];
         var totalW = (row.length - 1) * spaceW;
@@ -2116,7 +1990,6 @@ function layoutHybridGroupWords(wordEntries, metrics) {
         }
     }
 }
-
 function applyHybridWordAnimations(wordLyr, w, grpIn, style, metrics, fps) {
     if (style.plain) { return; }
     var mode = style.word.mode;
@@ -2127,13 +2000,11 @@ function applyHybridWordAnimations(wordLyr, w, grpIn, style, metrics, fps) {
     var tf = wordLyr.property("ADBE Transform Group");
     var tAnim = (style.hybridInPointMode === "word" && mode !== "full_line") ? wordLyr.inPoint : Math.max(grpIn, w.start);
     if (mode === "full_line") { tAnim = grpIn; }
-
     if (mode === "typewriter") {
         var animsTw = wordLyr.property("ADBE Text Properties").property("ADBE Text Animators");
         addTypewriterAnimator(animsTw, [w], [{ c0: 0, c1: len }]);
         return;
     }
-
     if (mode === "karaoke") {
         var animsK = wordLyr.property("ADBE Text Properties").property("ADBE Text Animators");
         var ka = animsK.addProperty("ADBE Text Animator");
@@ -2157,13 +2028,11 @@ function applyHybridWordAnimations(wordLyr, w, grpIn, style, metrics, fps) {
         }
         return;
     }
-
     if (mode === "active_scale") {
         var tMid = Math.min(w.end, w.start + dur);
         setKeyframesArr(tf.property("ADBE Scale"), [w.start, tMid, w.end], [[popS, popS], [popS, popS], [100, 100]], true);
         return;
     }
-
     if (mode === "prog_color") {
         var animsPc = wordLyr.property("ADBE Text Properties").property("ADBE Text Animators");
         var pa = animsPc.addProperty("ADBE Text Animator");
@@ -2180,7 +2049,6 @@ function applyHybridWordAnimations(wordLyr, w, grpIn, style, metrics, fps) {
         try { pStart.setInterpolationTypeAtKey(pStart.numKeys, KeyframeInterpolationType.HOLD); } catch (e5) {}
         return;
     }
-
     // Standard entrance animations (word_reveal / wave_word / full_line / single_word)
     var def = ANIM_DEFS[animStyle] || ANIM_DEFS.steady;
     if (animStyle !== "steady") {
@@ -2188,7 +2056,7 @@ function applyHybridWordAnimations(wordLyr, w, grpIn, style, metrics, fps) {
         if (def.skew || def.track) {
             var animsExtra = wordLyr.property("ADBE Text Properties").property("ADBE Text Animators");
             var ea = animsExtra.addProperty("ADBE Text Animator");
-            ea.name = "WordAnim_" + animStyle;
+            ea.name = "WordAnim*" + animStyle;
             addIndexSelector(ea, 0, len);
             var eaP = ea.property("ADBE Text Animator Properties");
             if (def.skew)  { setKeyframesArr(eaP.addProperty("ADBE Text Skew"), buildScaledTimes(tAnim, dur, def.skewT), def.skew, true); }
@@ -2198,7 +2066,6 @@ function applyHybridWordAnimations(wordLyr, w, grpIn, style, metrics, fps) {
         setKeyframesArr(tf.property("ADBE Opacity"), [tAnim, tAnim + dur], [0, 100], false);
     }
 }
-
 function createHybridCaptionGroup(comp, ld, style, gIdx, anchorTarget, prevLayer, cacheKey) {
     var fps = comp.frameRate || 30;
     var inF = Math.round(ld.start * fps);
@@ -2206,17 +2073,14 @@ function createHybridCaptionGroup(comp, ld, style, gIdx, anchorTarget, prevLayer
     if (outF <= inF) { outF = inF + 2; }
     var grpIn = inF / fps;
     var grpOut = outF / fps;
-
     var grpStr = (gIdx + 1) < 10 ? ("0" + (gIdx + 1)) : String(gIdx + 1);
     var grpLabel = HYBRID_GROUP_LABELS[gIdx % HYBRID_GROUP_LABELS.length];
-
     // Row count for resolution Pos Y clamping
     var rowCount = 1;
     for (var rc = 1; rc < ld.words.length; rc++) {
         if (ld.words[rc].rowBreak) { rowCount++; }
     }
     var metrics = computeResMetrics(comp, style, rowCount);
-
     var grpNull = comp.layers.addNull();
     grpNull.name = "ACAP_GRP_" + grpStr;
     grpNull.label = grpLabel;
@@ -2231,21 +2095,18 @@ function createHybridCaptionGroup(comp, ld, style, gIdx, anchorTarget, prevLayer
         var gShift = (ld.words.length > 0 && ld.words[0].rawStart !== undefined) ? (ld.words[0].start - ld.words[0].rawStart) : 0;
         grpNull.comment = encodeAcapGroupMeta(cacheKey, gIdx, Math.max(0, ld.start - gShift), Math.max(0.05, ld.end - gShift));
     } catch (e2) {}
-
     try {
         if (anchorTarget) { grpNull.moveBefore(anchorTarget); }
         else if (prevLayer) { grpNull.moveAfter(prevLayer); }
     } catch (e3) {}
-
     var lastCreated = grpNull;
     var wordEntries = [];
     for (var wi = 0; wi < ld.words.length; wi++) {
         var w = ld.words[wi];
         var wStr = (wi + 1) < 10 ? ("0" + (wi + 1)) : String(wi + 1);
         var wLayer = comp.layers.addText(w.word);
-        wLayer.name = "ACAP_G" + grpStr + "_W" + wStr + "_" + String(w.word).substring(0, 14);
+        wLayer.name = "ACAP_G" + grpStr + "*W" + wStr + "*" + String(w.word).substring(0, 14);
         wLayer.label = grpLabel;
-
         var timing = computeHybridWordTiming(w, grpIn, grpOut, style, fps);
         wLayer.inPoint = timing.inPoint;
         wLayer.outPoint = timing.outPoint;
@@ -2253,11 +2114,9 @@ function createHybridCaptionGroup(comp, ld, style, gIdx, anchorTarget, prevLayer
             var wShift = (w.rawStart !== undefined) ? (w.start - w.rawStart) : 0;
             wLayer.comment = encodeAcapMeta(cacheKey, [w], Math.max(0, grpIn - wShift), Math.max(0.05, grpOut - wShift));
         } catch (e4) {}
-
         try { wLayer.moveAfter(lastCreated); } catch (e5) {}
         wLayer.parent = grpNull;
         lastCreated = wLayer;
-
         var wFill = style.word.baseColor;
         if (!style.plain) {
             if (style.word.multiColor) { wFill = w.color_rgb; }
@@ -2266,41 +2125,37 @@ function createHybridCaptionGroup(comp, ld, style, gIdx, anchorTarget, prevLayer
         applyDocAndShadow(wLayer, w.word, wFill, style, metrics);
         wordEntries.push({ layer: wLayer, word: w.word, rowBreak: Boolean(w.rowBreak), wObj: w });
     }
-
     // Measure text bounds & lay out centered multi-row coordinates BEFORE adding scale/slide transforms
     layoutHybridGroupWords(wordEntries, metrics);
-
     for (var ai = 0; ai < wordEntries.length; ai++) {
         applyHybridWordAnimations(wordEntries[ai].layer, wordEntries[ai].wObj, grpIn, style, metrics, fps);
     }
-
     return { groupLayer: grpNull, tailLayer: lastCreated };
 }
-
 function isCaptionTextLayer(lyr) {
     if (!lyr || lyr.name.indexOf("ACAP_") !== 0) { return false; }
     if (lyr.name === "ACAP_CTRL" || lyr.name === "ACAP_SAFE_GUIDE" || lyr.name.indexOf("ACAP_GRP_") === 0) { return false; }
     try { return Boolean(lyr.property("ADBE Text Properties") && lyr.property("ADBE Text Properties").property("ADBE Text Document")); } catch (e) { return false; }
 }
-
 function restyleHybridGroups(comp, grpLayers, style) {
     var fps = comp.frameRate || 30;
     var offSec = Number(style.word.offsetSec || 0);
-
-    // Build single-pass child bucket list per target group (avoids O(groups x layers) scan)
+    // Single pass: bucket children by parent layer index (O(layers + groups))
     var childrenByGroup = [];
-    for (var gi0 = 0; gi0 < grpLayers.length; gi0++) { childrenByGroup.push([]); }
+    var groupIdxByParentIndex = {};
+    for (var gi0 = 0; gi0 < grpLayers.length; gi0++) {
+        childrenByGroup.push([]);
+        try { groupIdxByParentIndex["" + grpLayers[gi0].index] = gi0; } catch (eGi) {}
+    }
     for (var li = 1; li <= comp.numLayers; li++) {
         var c = comp.layer(li);
         if (!isCaptionTextLayer(c)) { continue; }
         var cp = null;
         try { cp = c.parent; } catch (eP) {}
         if (!cp) { continue; }
-        for (var gi1 = 0; gi1 < grpLayers.length; gi1++) {
-            if (cp === grpLayers[gi1]) { childrenByGroup[gi1].push(c); break; }
-        }
+        var giHit = groupIdxByParentIndex["" + cp.index];
+        if (giHit !== undefined) { childrenByGroup[giHit].push(c); }
     }
-
     app.beginUndoGroup("AutoCaption Re-style Hybrid");
     try {
         for (var gi = 0; gi < grpLayers.length; gi++) {
@@ -2314,7 +2169,6 @@ function restyleHybridGroups(comp, grpLayers, style) {
             }
             var childWords = childrenByGroup[gi];
             if (childWords.length === 0) { continue; }
-
             var rawWordsForGrp = [];
             var rowCount = 1;
             for (var ci = 0; ci < childWords.length; ci++) {
@@ -2346,7 +2200,6 @@ function restyleHybridGroups(comp, grpLayers, style) {
             try {
                 grp.property("ADBE Transform Group").property("ADBE Position").setValue([comp.width * 0.5, metrics.yPx]);
             } catch (e3) {}
-
             var wordEntries = [];
             for (var wi = 0; wi < childWords.length && wi < prepGrp.length; wi++) {
                 var wLyr = childWords[wi];
@@ -2354,13 +2207,11 @@ function restyleHybridGroups(comp, grpLayers, style) {
                 var tSpec = computeHybridWordTiming(pw, grp.inPoint, grp.outPoint, style, fps);
                 wLyr.inPoint = tSpec.inPoint;
                 wLyr.outPoint = tSpec.outPoint;
-
                 var tfW = wLyr.property("ADBE Transform Group");
                 clearPropKeyframes(tfW.property("ADBE Position"), undefined);
                 clearPropKeyframes(tfW.property("ADBE Scale"), [100, 100]);
                 clearPropKeyframes(tfW.property("ADBE Rotation"), 0);
                 clearPropKeyframes(tfW.property("ADBE Opacity"), 100);
-
                 var wFill = pw.lockColor ? pw.color_rgb : style.word.baseColor;
                 if (!pw.lockColor && !style.plain) {
                     if (style.word.multiColor) { wFill = pw.color_rgb; }
@@ -2384,7 +2235,6 @@ function restyleHybridGroups(comp, grpLayers, style) {
     }
     return grpLayers.length;
 }
-
 function restyleExistingACAPLayers(comp, style) {
     var targets = [];
     var grpLayers = [];
@@ -2397,10 +2247,8 @@ function restyleExistingACAPLayers(comp, style) {
         return restyleHybridGroups(comp, grpLayers, style);
     }
     if (targets.length === 0) { return 0; }
-
     var fps = comp.frameRate || 30;
     var offSec = Number(style.word.offsetSec || 0);
-
     app.beginUndoGroup("AutoCaption Re-style");
     try {
         for (var k = 0; k < targets.length; k++) {
@@ -2408,12 +2256,10 @@ function restyleExistingACAPLayers(comp, style) {
             var meta = parseAcapMeta(capLyr);
             var docTxt = "";
             try { docTxt = capLyr.property("ADBE Text Properties").property("ADBE Text Document").value.text; } catch (e) {}
-
             var baseWords = (meta && meta.words && meta.words.length > 0) ? meta.words : null;
             var rawBaseIn  = meta ? meta.s : Math.max(0, capLyr.inPoint - offSec);
             var rawBaseOut = meta ? meta.e : Math.max(rawBaseIn + 0.05, capLyr.outPoint - offSec);
             var currentLines = buildRowsFromTextLines(docTxt, rawBaseIn, rawBaseOut, baseWords);
-
             // Preserve user's timeline text edits while keeping raw Whisper timings when word counts match
             var useMeta = (baseWords && baseWords.length === currentLines.length);
             var ldWordsInput = currentLines;
@@ -2435,7 +2281,6 @@ function restyleExistingACAPLayers(comp, style) {
                 }
             }
             var prep = prepareWords(ldWordsInput, style.word);
-
             if (meta) {
                 var newIn  = Math.max(0, meta.s + offSec);
                 var newOut = Math.max(newIn + (2 / fps), meta.e + offSec);
@@ -2450,7 +2295,6 @@ function restyleExistingACAPLayers(comp, style) {
     }
     return targets.length;
 }
-
 function toggleSafeZoneGuide(comp) {
     if (!comp) { return false; }
     for (var i = comp.numLayers; i >= 1; i--) {
@@ -2460,7 +2304,6 @@ function toggleSafeZoneGuide(comp) {
             return false;
         }
     }
-
     var w = comp.width || 1080;
     var h = comp.height || 1920;
     var guide = comp.layers.addShape();
@@ -2470,7 +2313,6 @@ function toggleSafeZoneGuide(comp) {
     guide.inPoint = 0;
     guide.outPoint = comp.duration;
     try { if (comp.numLayers > 1) { guide.moveBefore(comp.layer(1)); } } catch (e) {}
-
     function addGuideBox(name, sizeArr, posArr, colorRgb, opacityVal, isStroke) {
         try {
             var root = guide.property("ADBE Root Vectors Group");
@@ -2480,7 +2322,6 @@ function toggleSafeZoneGuide(comp) {
             vecs.addProperty("ADBE Vector Shape - Rect");
             if (isStroke) { vecs.addProperty("ADBE Vector Graphic - Stroke"); }
             else { vecs.addProperty("ADBE Vector Graphic - Fill"); }
-
             var rect = vecs.property("ADBE Vector Shape - Rect");
             rect.property("ADBE Vector Rect Size").setValue(sizeArr);
             rect.property("ADBE Vector Rect Position").setValue([posArr[0] - w * 0.5, posArr[1] - h * 0.5]);
@@ -2496,7 +2337,6 @@ function toggleSafeZoneGuide(comp) {
             }
         } catch (e) {}
     }
-
     // Reels/Shorts non-safe UI overlay overlays + cyan Safe Caption frame
     addGuideBox("Bottom_Reels_UI", [w, h * 0.22],       [w * 0.5,  h * 0.89], [1, 0.2, 0.2], 22, false);
     addGuideBox("Right_Icons_UI",  [w * 0.14, h * 0.42],[w * 0.93, h * 0.57], [1, 0.2, 0.2], 22, false);
@@ -2505,19 +2345,16 @@ function toggleSafeZoneGuide(comp) {
     try { guide.locked = true; } catch (e) {}
     return true;
 }
-
 function groupCueBlocks(words) {
     var lines = [];
     var curCue = null;
     var curWords = [];
     var cStart = 0, cEnd = 0;
-
     function flushCue() {
         if (curWords.length === 0) { return; }
         lines.push({ words: curWords, start: cStart, end: Math.max(cStart + 0.05, cEnd) });
         curWords = [];
     }
-
     for (var i = 0; i < words.length; i++) {
         var w = words[i];
         var cid = (w.cueId !== undefined) ? w.cueId : (i + 1);
@@ -2530,7 +2367,6 @@ function groupCueBlocks(words) {
         curWords.push(w);
     }
     flushCue();
-
     for (var j = 0; j < lines.length - 1; j++) {
         if (lines[j].end > lines[j + 1].start) {
             lines[j].end = Math.max(lines[j].start + 0.05, lines[j + 1].start - 0.01);
@@ -2538,18 +2374,43 @@ function groupCueBlocks(words) {
     }
     return lines;
 }
-
+// Stable per-target identity shared by cache keys and layer-clear scoping.
+function buildTargetBaseId(comp, spec) {
+    var tag = spec.kind;
+    if (spec.kind === "layer" && spec.layer) {
+        try { tag = spec.layer.name; } catch (e) { tag = "layer"; }
+    } else if (spec.kind === "batch") {
+        tag = "BATCH_" + spec.layers.length;
+    }
+    return comp.name + "|" + tag;
+}
+// Prefixes matching every cache key ever written for this target:
+//   whisper keys = sanitize(baseId,28) + strHash(baseId) + tail
+//   SRT keys     = sanitize(baseId,28) + "_" + strHash(baseId) + "srt" + hash
+// (legacy batch SRT keys used "BATCHn" instead of "BATCH_n", so both are covered)
+function buildTargetKeyPrefixes(comp, spec) {
+    function prefixesFor(baseId) {
+        var s = sanitizeFileKey(baseId, 28);
+        var h = strHash(baseId);
+        return [s + h, s + "_" + h];
+    }
+    var out = prefixesFor(buildTargetBaseId(comp, spec));
+    if (spec.kind === "batch") {
+        var alt = prefixesFor(comp.name + "|BATCH" + spec.layers.length);
+        out.push(alt[0]);
+        out.push(alt[1]);
+    }
+    return out;
+}
 function generateForTargets(comp, targetSpec, rawWords, style, cacheKey, onProgress, preserveCueGroups) {
     var createdRoots = [];
     var isHybrid = (style.generationMode === "hybrid");
     var singleWordGrouping = !isHybrid && !preserveCueGroups && (style.word.mode === "single_word");
     var wordsAll = prepareWords(rawWords, style.word);
-
     function buildLines(wordList) {
         if (preserveCueGroups) { return groupCueBlocks(wordList); }
         return groupLines(wordList, style.line, singleWordGrouping);
     }
-
     function emitBlock(ld, idx, anchorTarget, prevTail) {
         app.beginUndoGroup("AutoCaption Block " + (idx + 1));
         try {
@@ -2565,9 +2426,7 @@ function generateForTargets(comp, targetSpec, rawWords, style, cacheKey, onProgr
             app.endUndoGroup();
         }
     }
-
-    clearACAPLayers(comp, cacheKey, false);
-
+    clearACAPLayers(comp, buildTargetKeyPrefixes(comp, targetSpec), false);
     if (targetSpec.kind === "batch" && targetSpec.layers && targetSpec.layers.length > 0) {
         var sortedTargets = targetSpec.layers.slice().sort(function (a, b) { return a.index - b.index; });
         var globalIdx = 0;
@@ -2624,19 +2483,32 @@ function generateForTargets(comp, targetSpec, rawWords, style, cacheKey, onProgr
     }
     return createdRoots.length;
 }
-
-function clearACAPLayers(comp, onlyCacheKey, includeGuide) {
+function clearACAPLayers(comp, keyScope, includeGuide) {
+    // keyScope: null = all ACAP layers | string = exact cache key (legacy) | array = key prefixes
     var removed = 0;
-    var tag = onlyCacheKey ? ("ACAP_KEY:" + onlyCacheKey) : "";
+    var isPrefixList = isArr(keyScope);
+    var exactTag = (!isPrefixList && keyScope) ? ("ACAP_KEY:" + keyScope) : "";
     var toRemove = [];
     for (var i = comp.numLayers; i >= 1; i--) {
         try {
             var lyr = comp.layer(i);
             if (lyr.name.indexOf("ACAP_") !== 0) { continue; }
             if (!includeGuide && lyr.name === "ACAP_SAFE_GUIDE") { continue; }
-            if (onlyCacheKey) {
+            if (keyScope) {
                 var meta = parseAcapMeta(lyr);
-                var keyHit = (meta && meta.cacheKey === onlyCacheKey) || (trimStr(lyr.comment) === tag);
+                var key = meta ? String(meta.cacheKey || "") : "";
+                if (!key) {
+                    var cmtRaw = trimStr(lyr.comment);
+                    if (cmtRaw.indexOf("ACAP_KEY:") === 0) { key = cmtRaw.substring(9); }
+                }
+                var keyHit = false;
+                if (isPrefixList) {
+                    for (var pi = 0; pi < keyScope.length; pi++) {
+                        if (key && key.indexOf(keyScope[pi]) === 0) { keyHit = true; break; }
+                    }
+                } else {
+                    keyHit = (key === keyScope) || (trimStr(lyr.comment) === exactTag);
+                }
                 if (!keyHit) { continue; }
             }
             toRemove.push(lyr);
@@ -2653,7 +2525,6 @@ function clearACAPLayers(comp, onlyCacheKey, includeGuide) {
     }
     return removed;
 }
-
 // -----------------------------------------------------------------------------
 //  ASYNC BACKGROUND RUNNER (VBS + scheduleTask - never freezes AE!)
 // -----------------------------------------------------------------------------
@@ -2663,16 +2534,14 @@ function stopActiveBackgroundTask() {
         $.global.__AC_TaskId = null;
     }
 }
-
 function formatEtaSec(sec) {
     var s = Math.max(0, Math.round(Number(sec) || 0));
     if (s <= 0) { return ""; }
-    if (s < 60) { return "~" + s + "s"; }
+    if (s < 60) { return "~~" + s + "s"; }
     var m = Math.floor(s / 60);
     var rem = s % 60;
-    return "~" + m + "m " + rem + "s";
+    return "~~" + m + "m " + rem + "s";
 }
-
 function cancelActiveTranscription() {
     var st = $.global.__AC_ActiveJob;
     stopActiveBackgroundTask();
@@ -2699,10 +2568,8 @@ function cancelActiveTranscription() {
     }
     $.global.__AC_ActiveJob = null;
 }
-
 function launchAsyncTranscription(jobObj, callbacks) {
     cancelActiveTranscription();
-
     var workDir = getWorkDir();
     var jobPath    = workDir + "\\ac_job.json";
     var progPath   = workDir + "\\ac_prog.json";
@@ -2712,23 +2579,19 @@ function launchAsyncTranscription(jobObj, callbacks) {
     var cancelPath = workDir + "\\ac_cancel.flag";
     var batPath    = workDir + "\\ac_run.bat";
     var vbsPath    = workDir + "\\ac_run.vbs";
-
     var filesToClear = [progPath, donePath, logPath, pidPath, cancelPath];
     for (var fci = 0; fci < filesToClear.length; fci++) {
         var oldF = new File(filesToClear[fci]);
         if (oldF.exists) { try { oldF.remove(); } catch (e) {} }
     }
-
     jobObj.progress_file = progPath;
     jobObj.pid_file      = pidPath;
     jobObj.cancel_file   = cancelPath;
-
     var jf = new File(jobPath);
     jf.encoding = "UTF-8";
     jf.open("w");
     jf.write(JSON_AC.stringify(jobObj));
     jf.close();
-
     // Write ASCII batch script (no UTF-8 BOM - cmd.exe chokes on BOM!)
     var batLines = [
         "@echo off",
@@ -2744,14 +2607,12 @@ function launchAsyncTranscription(jobObj, callbacks) {
     bf.open("w");
     bf.write(batLines.join("\r\n") + "\r\n");
     bf.close();
-
     // Launch via hidden WScript.Shell (window style 0, async False -> instant return)
     var vf = new File(vbsPath);
     vf.encoding = "ASCII";
     vf.open("w");
     vf.write('CreateObject("WScript.Shell").Run Chr(34) & "' + batPath + '" & Chr(34), 0, False\r\n');
     vf.close();
-
     $.global.__AC_ActiveJob = {
         progPath:   progPath,
         donePath:   donePath,
@@ -2765,12 +2626,10 @@ function launchAsyncTranscription(jobObj, callbacks) {
         startMs:    new Date().getTime(),
         ticks: 0
     };
-
     $.global.__AC_OnTick = function () {
         var st = $.global.__AC_ActiveJob;
         if (!st) { stopActiveBackgroundTask(); return; }
         st.ticks++;
-
         // Update progress bar + ETA from progress JSON
         try {
             var pf = new File(st.progPath);
@@ -2793,23 +2652,21 @@ function launchAsyncTranscription(jobObj, callbacks) {
                 }
             }
         } catch (e) {}
-
         // Check completion flag
         var df = new File(st.donePath);
         if (!df.exists) { return; }
-
         stopActiveBackgroundTask();
+        $.global.__AC_ActiveJob = null;   // block any duplicate tick before callbacks run
         var flagText = "";
         try {
             if (df.open("r")) { flagText = trimStr(df.read()); df.close(); }
+            try { df.remove(); } catch (eRm) {}   // consume the flag so it can never re-fire
         } catch (e) {}
-
         var logTail = "";
         try {
             var lf = new File(st.logPath);
             if (lf.exists && lf.open("r")) { logTail = lf.read(); lf.close(); }
         } catch (e) {}
-
         if (flagText.indexOf("OK") === 0) {
             var outF = new File(st.outPath);
             if (outF.exists) {
@@ -2830,20 +2687,16 @@ function launchAsyncTranscription(jobObj, callbacks) {
                 }
             }
         }
-
         st.onError("Transcription failed. Check log details.", logTail);
     };
-
     try {
         system.callSystem('cmd.exe /c wscript.exe //B //Nologo "' + vbsPath + '"');
     } catch (e) {
         if (callbacks.onError) { callbacks.onError("Failed to start Python runner: " + e.message, ""); }
         return;
     }
-
     $.global.__AC_TaskId = app.scheduleTask("__AC_OnTick()", 350, true);
 }
-
 function getHfModelCached(modelName) {
     try {
         var profile = $.getenv("USERPROFILE") || "";
@@ -2859,7 +2712,6 @@ function getHfModelCached(modelName) {
         return false;
     }
 }
-
 function runPreflightChecks(modelName) {
     var pyOk = (new File(PYTHON_EXE)).exists;
     var cudaOk = false, cudaLabel = "CUDA GPU: not checked";
@@ -2879,7 +2731,6 @@ function runPreflightChecks(modelName) {
     } else {
         cudaLabel = "CUDA GPU: Python/script missing";
     }
-
     var modOk = getHfModelCached(modelName || "medium");
     var projOk = false, projName = "";
     try {
@@ -2888,7 +2739,6 @@ function runPreflightChecks(modelName) {
             projName = app.project.file.name;
         }
     } catch (e2) {}
-
     return {
         python:  { ok: pyOk,   text: pyOk ? "Python: Found (Python311)" : "Python: Missing (" + PYTHON_EXE + ")" },
         cuda:    { ok: cudaOk, text: cudaLabel },
@@ -2896,7 +2746,6 @@ function runPreflightChecks(modelName) {
         project: { ok: projOk, text: projOk ? ("Project: Saved (" + projName + ")") : "Project: Unsaved (press Ctrl+S)" }
     };
 }
-
 // -----------------------------------------------------------------------------
 //  UI THEME + WIDGET KIT  (flat dark surfaces, one amber accent)
 // -----------------------------------------------------------------------------
@@ -2915,7 +2764,6 @@ var THEME = {
     warn:     [1.000, 0.722, 0.239],   // #FFB83D
     err:      [1.000, 0.447, 0.447]    // #FF7272
 };
-
 function uiFont(size, bold) {
     var fam = "dialog";
     try { if ($.os && String($.os).indexOf("Windows") !== -1) { fam = "Segoe UI"; } } catch (e) {}
@@ -2923,36 +2771,30 @@ function uiFont(size, bold) {
     try { return ScriptUI.newFont("dialog", bold ? "BOLD" : "REGULAR", size); } catch (e2) {}
     return null;
 }
-
 function setBg(ctrl, rgb) {
     try {
         var g = ctrl.graphics;
         g.backgroundColor = g.newBrush(g.BrushType.SOLID_COLOR, [rgb[0], rgb[1], rgb[2], 1]);
     } catch (e) {}
 }
-
 function setFg(ctrl, rgb) {
     try {
         var g = ctrl.graphics;
         g.foregroundColor = g.newPen(g.PenType.SOLID_COLOR, [rgb[0], rgb[1], rgb[2]], 1);
     } catch (e) {}
 }
-
 function setFont(ctrl, size, bold) {
     try { var f = uiFont(size, bold); if (f) { ctrl.graphics.font = f; } } catch (e) {}
 }
-
 function styleLabel(ctrl, rgb, size, bold) {
     setFg(ctrl, rgb);
     setFont(ctrl, size, bold);
 }
-
 function styleField(ctrl, size) {
     setBg(ctrl, THEME.field);
     setFg(ctrl, THEME.text);
     setFont(ctrl, size || 9, false);
 }
-
 function styleButton(btn, kind) {
     var bg = THEME.field, fg = THEME.text, size = 9, bold = false;
     if (kind === "primary")     { bg = THEME.accent;  fg = THEME.onAccent; size = 10; bold = true; }
@@ -2964,7 +2806,6 @@ function styleButton(btn, kind) {
     setFg(btn, fg);
     setFont(btn, size, bold);
 }
-
 function setButtonEnabled(btn, enabled) {
     btn.enabled = Boolean(enabled);
     if (btn.enabled) {
@@ -2975,13 +2816,11 @@ function setButtonEnabled(btn, enabled) {
         setFg(btn, THEME.faint);
     }
 }
-
 function fitText(s, maxChars) {
     s = String(s === undefined || s === null ? "" : s);
     if (s.length <= maxChars) { return s; }
     return s.substring(0, Math.max(1, maxChars - 3)) + "...";
 }
-
 // -----------------------------------------------------------------------------
 //  UI PANEL  (3 main tabs: Captions | Edit Text | Settings + persistent status bar)
 // -----------------------------------------------------------------------------
@@ -2993,7 +2832,6 @@ function buildUI(root) {
     w.spacing       = 6;
     w.margins       = 8;
     try { setBg(w, THEME.app); } catch (e) {}
-
     var ST = {
         fonts: loadSystemFonts(),
         settings: loadUserSettings(),
@@ -3002,6 +2840,7 @@ function buildUI(root) {
         sourceMode: "layer",// "layer" | "srt"
         stagedWords: null,  // Whisper words staged as SRT prior to APPLY TO COMP
         stagedKey: "",
+        stagedComp: null,   // CompItem the staged SRT belongs to (stale-target guard)
         stagedSrtSnapshot: "",
         hasValidSrt: false,
         cachedWords: null,
@@ -3011,9 +2850,9 @@ function buildUI(root) {
         editColorDirty: false,
         cudaProbe: null,    // last full CUDA probe result (null = not checked yet)
         lastProjectItems: -1,
+        fontMemo: {},       // memoized font resolution (cleared when font settings change)
         busy: false
     };
-
     var fontLabels = [];
     for (var fi = 0; fi < ST.fonts.length; fi++) { fontLabels.push(ST.fonts[fi].label); }
     var langLabels = [];
@@ -3030,7 +2869,6 @@ function buildUI(root) {
     for (var ki = 0; ki < KARAOKE_COLOR_PRESETS.length; ki++) { karLabels.push(KARAOKE_COLOR_PRESETS[ki].label); }
     var editColLabels = [];
     for (var eci = 0; eci < EDIT_COLOR_PRESETS.length; eci++) { editColLabels.push(EDIT_COLOR_PRESETS[eci].label); }
-
     // -------------------------------------------------------------------------
     //  WIDGET KIT (closure helpers used by every screen)
     // -------------------------------------------------------------------------
@@ -3065,7 +2903,6 @@ function buildUI(root) {
         }
         return row;
     }
-
     function addCard(parent, stepNum, title) {
         var card = parent.add("group");
         card.orientation   = "column";
@@ -3073,13 +2910,11 @@ function buildUI(root) {
         card.spacing       = 6;
         card.margins       = [10, 8, 10, 9];
         setBg(card, THEME.card);
-
         var head = card.add("group");
         head.orientation   = "row";
         head.alignChildren = ["left", "center"];
         head.spacing       = 7;
         head.margins       = 0;
-
         if (stepNum !== null && stepNum !== undefined) {
             var badge = head.add("group");
             badge.orientation = "row";
@@ -3091,11 +2926,9 @@ function buildUI(root) {
         }
         var lblCardTitle = head.add("statictext", undefined, title);
         styleLabel(lblCardTitle, THEME.text, 9, true);
-
         card.head = head;
         return card;
     }
-
     function addChip(parent, label, initial, tip) {
         var chip = parent.add("group");
         chip.orientation = "row";
@@ -3107,7 +2940,6 @@ function buildUI(root) {
         chip.labelCtl = cb;
         chip.onChange = null;
         if (tip) { try { cb.helpTip = tip; chip.helpTip = tip; } catch (e) {} }
-
         function paint() {
             setBg(chip, THEME.field);
             setFg(cb, chip.value ? THEME.text : THEME.dim);
@@ -3122,7 +2954,6 @@ function buildUI(root) {
         paint();
         return chip;
     }
-
     function addSegmented(parent, defs, onPick) {
         var bar = parent.add("group");
         bar.orientation   = "row";
@@ -3131,7 +2962,6 @@ function buildUI(root) {
         bar.margins       = [3, 3, 3, 3];
         bar.spacing       = 4;
         setBg(bar, THEME.card);
-
         var ctl = {};
         for (var i = 0; i < defs.length; i++) {
             (function (key, label) {
@@ -3140,18 +2970,15 @@ function buildUI(root) {
                 slot.alignChildren = ["fill", "top"];
                 slot.spacing       = 1;
                 slot.margins       = 0;
-
                 var btn = slot.add("button", undefined, label);
                 btn.preferredSize.height = 22;
                 styleButton(btn, "ghost");
                 btn.onClick = function () { if (onPick) { onPick(key); } };
-
                 var ind = slot.add("panel", undefined, "");
                 ind.margins       = 0;
                 ind.preferredSize = [24, 3];
                 ind.alignment     = ["fill", "top"];
                 setBg(ind, THEME.card);
-
                 ctl[key] = { btn: btn, ind: ind };
             }(defs[i].key, defs[i].label));
         }
@@ -3165,7 +2992,6 @@ function buildUI(root) {
         }
         return { bar: bar, items: ctl, paint: paint };
     }
-
     function addStatusLine(parent, text) {
         var row = parent.add("group");
         row.orientation   = "row";
@@ -3180,29 +3006,24 @@ function buildUI(root) {
         var lbl = row.add("statictext", undefined, text);
         lbl.alignment = ["fill", "center"];
         styleLabel(lbl, THEME.dim, 8, false);
-        lbl.__dot = dot;
+        lbl.dot = dot;
         return lbl;
     }
-
     function makeProgressBar(parent, barH) {
         var wrap = parent.add("group");
         wrap.orientation = "row";
         wrap.alignment   = ["fill", "top"];
         wrap.margins     = 0;
         wrap.spacing     = 0;
-
         var nativeBar = wrap.add("progressbar", undefined, 0, 100);
         nativeBar.preferredSize = [240, barH];
         nativeBar.alignment     = ["fill", "top"];
         nativeBar.visible       = false;
-
         var custom = wrap.add("group");
         custom.alignment     = ["fill", "top"];
         custom.preferredSize = [240, barH];
         custom.margins       = 0;
-
         var state = { value: 0, color: THEME.accent, drawn: false };
-
         custom.onDraw = function () {
             var g = this.graphics;
             var sz = this.size;
@@ -3220,9 +3041,7 @@ function buildUI(root) {
                 }
             } catch (e) {}
         };
-
         function redraw() { try { custom.notify("onDraw"); } catch (e) {} }
-
         return {
             wrap: wrap,
             setValue: function (v) {
@@ -3239,7 +3058,6 @@ function buildUI(root) {
             setHelpTip: function (t) { try { custom.helpTip = t; nativeBar.helpTip = t; } catch (e) {} }
         };
     }
-
     // -------------------------------------------------------------------------
     //  BRAND HEADER + MAIN NAVIGATION
     // -------------------------------------------------------------------------
@@ -3249,7 +3067,6 @@ function buildUI(root) {
     header.alignChildren = ["left", "center"];
     header.spacing       = 8;
     header.margins       = 0;
-
     var logo = header.add("group");
     logo.orientation = "row";
     logo.margins     = [5, 3, 5, 3];
@@ -3257,7 +3074,6 @@ function buildUI(root) {
     setBg(logo, THEME.accent);
     var lblLogo = logo.add("statictext", undefined, "AC");
     styleLabel(lblLogo, THEME.onAccent, 10, true);
-
     var titleBox = header.add("group");
     titleBox.orientation   = "column";
     titleBox.alignChildren = ["left", "center"];
@@ -3267,7 +3083,6 @@ function buildUI(root) {
     styleLabel(lblTitle, THEME.text, 11, true);
     var lblTagline = titleBox.add("statictext", undefined, "AI word-level captions for After Effects");
     styleLabel(lblTagline, THEME.faint, 8, false);
-
     var mainNav = addSegmented(w, [
         { key: "captions", label: "Captions"  },
         { key: "edit",     label: "Edit Text" },
@@ -3278,13 +3093,11 @@ function buildUI(root) {
         switchScreen(key);
         if (key === "settings") { try { refreshPreflightUI(false); } catch (ePf) {} }
     });
-
     var btnHelp = mainNav.bar.add("button", undefined, "?");
     btnHelp.alignment     = ["right", "center"];
     btnHelp.preferredSize = [26, 20];
     styleButton(btnHelp, "ghost");
     btnHelp.helpTip = "How to use AutoCaption";
-
     // -------------------------------------------------------------------------
     //  STACKED SCREENS: CAPTIONS | EDIT TEXT | SETTINGS
     // -------------------------------------------------------------------------
@@ -3294,14 +3107,12 @@ function buildUI(root) {
     viewStack.alignChildren = ["fill", "fill"];
     viewStack.margins       = 0;
     viewStack.spacing       = 0;
-
     var screenCaptions = viewStack.add("group");
     screenCaptions.orientation   = "column";
     screenCaptions.alignChildren = ["fill", "top"];
     screenCaptions.alignment     = ["fill", "fill"];
     screenCaptions.spacing       = 6;
     screenCaptions.margins       = 0;
-
     var screenEdit = viewStack.add("group");
     screenEdit.orientation   = "column";
     screenEdit.alignChildren = ["fill", "top"];
@@ -3309,7 +3120,6 @@ function buildUI(root) {
     screenEdit.spacing       = 6;
     screenEdit.margins       = 0;
     screenEdit.visible       = false;
-
     var screenSettings = viewStack.add("group");
     screenSettings.orientation   = "column";
     screenSettings.alignChildren = ["fill", "top"];
@@ -3317,32 +3127,26 @@ function buildUI(root) {
     screenSettings.spacing       = 6;
     screenSettings.margins       = 0;
     screenSettings.visible       = false;
-
     // =========================================================================
     //  SCREEN 1: CAPTIONS   (1 Source -> 2 Style -> 3 Generate)
     // =========================================================================
-
     // ---- 1. SOURCE (1. Layer / Speech  |  2. Import SRT) ----
     var cSource = addCard(screenCaptions, 1, "SOURCE");
-
     var btnSafeGuide = cSource.head.add("button", undefined, "Safe Guide");
     btnSafeGuide.alignment     = ["right", "center"];
     btnSafeGuide.preferredSize = [74, 20];
     styleButton(btnSafeGuide, "ghost");
     btnSafeGuide.helpTip = "Toggle the non-rendering ACAP_SAFE_GUIDE overlay (Reels/Shorts UI zones)";
-
     var sourceNav = addSegmented(cSource, [
         { key: "layer", label: "1. Layer / Speech" },
         { key: "srt",   label: "2. Import SRT"     }
     ], function (key) { switchSourceMode(key); });
-
     var sourceStack = cSource.add("group");
     setStack(sourceStack);
     sourceStack.alignment     = ["fill", "top"];
     sourceStack.alignChildren = ["fill", "top"];
     sourceStack.margins       = 0;
     sourceStack.spacing       = 0;
-
     // Source 1: Layer, Sync, Speech Language, Model
     var srcPageLayer = sourceStack.add("group");
     srcPageLayer.orientation   = "column";
@@ -3350,7 +3154,6 @@ function buildUI(root) {
     srcPageLayer.alignment     = ["fill", "top"];
     srcPageLayer.spacing       = 6;
     srcPageLayer.margins       = 0;
-
     var rowComp = addRow(srcPageLayer, "Comp", 50);
     var ddComp = addDropdown(rowComp, []);
     ddComp.alignment = ["fill", "center"];
@@ -3359,13 +3162,11 @@ function buildUI(root) {
     btnSync.preferredSize = [52, 24];
     styleButton(btnSync, "secondary");
     btnSync.helpTip = "Detect active composition and selected timeline layer(s)";
-
     var rowLayer = addRow(srcPageLayer, "Layer", 50);
     var ddLayer = addDropdown(rowLayer, []);
     ddLayer.alignment = ["fill", "center"];
     styleField(ddLayer);
     ddLayer.helpTip = "Where captions are placed and which audio is transcribed";
-
     var rowLang = addRow(srcPageLayer, "Speech", 50);
     var ddLang = addDropdown(rowLang, langLabels);
     ddLang.alignment = ["fill", "center"];
@@ -3374,11 +3175,9 @@ function buildUI(root) {
     ddModel.preferredSize.width = 78;
     styleField(ddModel);
     ddModel.helpTip = "Whisper model size (bigger = slower, usually more accurate)";
-
     var lblSourceInfo = srcPageLayer.add("statictext", undefined, "Open a comp or select a layer, then click Sync.", { multiline: true });
     lblSourceInfo.preferredSize = [260, 24];
     styleLabel(lblSourceInfo, THEME.faint, 8, false);
-
     // Source 2: SRT Browse, Load, Clear, Sync
     var srcPageSrt = sourceStack.add("group");
     srcPageSrt.orientation   = "column";
@@ -3387,39 +3186,32 @@ function buildUI(root) {
     srcPageSrt.spacing       = 5;
     srcPageSrt.margins       = 0;
     srcPageSrt.visible       = false;
-
     var rowSrtFile = addRow(srcPageSrt, "SRT", 32);
     var etSrtPath = rowSrtFile.add("edittext", undefined, "");
     etSrtPath.alignment = ["fill", "center"];
     styleField(etSrtPath);
     etSrtPath.helpTip = "Path to a UTF-8 .srt file (or paste SRT text below)";
-
     var btnSrtBrowse = rowSrtFile.add("button", undefined, "Browse...");
     btnSrtBrowse.preferredSize = [60, 22];
     styleButton(btnSrtBrowse, "secondary");
     btnSrtBrowse.helpTip = "Pick an .srt file from disk and load it";
-
     var btnSrtLoad = rowSrtFile.add("button", undefined, "Load");
     btnSrtLoad.preferredSize = [38, 22];
     styleButton(btnSrtLoad, "ghost");
     btnSrtLoad.helpTip = "Load the .srt file path shown in the box";
-
     var btnSrtClearText = rowSrtFile.add("button", undefined, "Clear");
     btnSrtClearText.preferredSize = [40, 22];
     styleButton(btnSrtClearText, "ghost");
     btnSrtClearText.helpTip = "Clear the loaded SRT path and text";
-
     var btnSrtSync = rowSrtFile.add("button", undefined, "Sync");
     btnSrtSync.preferredSize = [42, 22];
     styleButton(btnSrtSync, "secondary");
     btnSrtSync.helpTip = "Sync active composition and selected timeline layer";
-
     var etSrtContent = srcPageSrt.add("edittext", undefined, "", { multiline: true, scrollable: true });
     etSrtContent.preferredSize.height = 58;
     etSrtContent.alignment            = ["fill", "top"];
     styleField(etSrtContent, 9);
     etSrtContent.helpTip = "Loaded SRT content (or paste SRT cues directly here to skip Whisper)";
-
     var rowSrtTiming = addRow(srcPageSrt, "Anchor", 44);
     var ddSrtAnchor = addDropdown(rowSrtTiming, [
         "Comp Start (0s)",
@@ -3436,34 +3228,28 @@ function buildUI(root) {
     ddSrtCueMode.selection = 0;
     ddSrtCueMode.preferredSize.width = 114;
     styleField(ddSrtCueMode);
-
     var rowSrtMeta = addRow(srcPageSrt, null);
     var chkSrtApplyDict = addChip(rowSrtMeta, "Dict", true, "Apply hinglish_dict.json replacements to imported SRT words");
     var lblSrtTarget = rowSrtMeta.add("statictext", undefined, "Target: [Sync]");
     lblSrtTarget.alignment = ["fill", "center"];
     styleLabel(lblSrtTarget, THEME.dim, 8, false);
-
     var lblSrtParseInfo = srcPageSrt.add("statictext", undefined, "Browse or paste .srt to skip Whisper.", { multiline: false });
     lblSrtParseInfo.alignment = ["fill", "top"];
     styleLabel(lblSrtParseInfo, THEME.faint, 8, false);
-
     // ---- 2. STYLE ----
     var cStyle = addCard(screenCaptions, 2, "STYLE");
-
     var rowTpl = addRow(cStyle, "Template", 56);
     var ddTpl = addDropdown(rowTpl, STYLE_KEYS);
     ddTpl.selection = 0;
     ddTpl.alignment = ["fill", "center"];
     styleField(ddTpl);
     ddTpl.helpTip = "Loads a ready-made look; every field below stays editable";
-
     var rowWMode = addRow(cStyle, "Words", 56);
     var ddWordMode = addDropdown(rowWMode, wModeLabels);
     ddWordMode.selection = 0;
     ddWordMode.alignment = ["fill", "center"];
     styleField(ddWordMode);
     ddWordMode.helpTip = "How words appear on screen (reveal, karaoke, typewriter, and so on)";
-
     var rowWAnim = addRow(cStyle, "Motion", 56);
     var ddAnimStyle = addDropdown(rowWAnim, animLabels);
     ddAnimStyle.selection = 0;
@@ -3475,7 +3261,6 @@ function buildUI(root) {
     etPopScale.preferredSize.width = 40;
     styleField(etPopScale);
     etPopScale.helpTip = "Start scale (%) for pop-style animations (100 = no pop)";
-
     var rowL1 = addRow(cStyle, null);
     rowL1.spacing = 5;
     var lblWds = rowL1.add("statictext", undefined, "Wds");
@@ -3502,92 +3287,75 @@ function buildUI(root) {
     etNudgeMs.preferredSize.width = 42;
     styleField(etNudgeMs);
     etNudgeMs.helpTip = "Per-run timing nudge in ms (e.g. -150 or +150), added to Settings Sync Offset";
-
     var rowChips = addRow(cStyle, null);
     var chkMultiColor = addChip(rowChips, "Multi-Color", true, "Each word gets its own colour from the caption palette");
     var chkCaps       = addChip(rowChips, "CAPS", true, "Convert caption text to UPPERCASE");
     var chkShadow     = addChip(rowChips, "Shadow", true, "Add a soft drop shadow to the captions");
     var chkCache      = addChip(rowChips, "Cache", true, "Re-use the last transcript for this comp/layer instead of re-running Whisper");
-
     // ---- 3. GENERATE & APPLY ----
     var cRun = addCard(screenCaptions, 3, "GENERATE & APPLY");
     cRun.alignment = ["fill", "fill"];
-
     var lblUndoHint = cRun.head.add("statictext", undefined, "Generate SRT -> Apply to Comp");
     lblUndoHint.alignment = ["right", "center"];
     styleLabel(lblUndoHint, THEME.faint, 8, false);
-
     var rowPrimaryRun = cRun.add("group");
     rowPrimaryRun.orientation   = "row";
     rowPrimaryRun.alignment     = ["fill", "top"];
     rowPrimaryRun.alignChildren = ["fill", "center"];
     rowPrimaryRun.spacing       = 6;
     rowPrimaryRun.margins       = 0;
-
     var btnGenerate = rowPrimaryRun.add("button", undefined, "GENERATE SRT");
     btnGenerate.preferredSize.height = 34;
     styleButton(btnGenerate, "primary");
     btnGenerate.helpTip = "Step 1: Transcribe Comp/Layer audio (or load cache) into SRT cues without adding layers yet";
-
     var btnApply = rowPrimaryRun.add("button", undefined, "APPLY TO COMP");
     btnApply.preferredSize.height = 34;
     styleButton(btnApply, "primary");
     setButtonEnabled(btnApply, false);
     btnApply.helpTip = "Step 2: Add the generated or imported SRT captions onto the After Effects timeline";
-
     var rowSecondary = cRun.add("group");
     rowSecondary.orientation   = "row";
     rowSecondary.alignment     = ["fill", "top"];
     rowSecondary.alignChildren = ["fill", "center"];
     rowSecondary.spacing       = 6;
     rowSecondary.margins       = 0;
-
     var btnRestyle = rowSecondary.add("button", undefined, "Re-style");
     btnRestyle.preferredSize.height = 26;
     styleButton(btnRestyle, "secondary");
-    btnRestyle.helpTip = "Apply the current Style settings to existing ACAP_* layers in place";
-
+    btnRestyle.helpTip = "Apply the current Style settings to existing ACAP* layers in place";
     var btnClear = rowSecondary.add("button", undefined, "Clear");
     btnClear.preferredSize.height = 26;
     styleButton(btnClear, "secondary");
-    btnClear.helpTip = "Remove all ACAP_* caption layers from the selected comp";
-
+    btnClear.helpTip = "Remove all ACAP* caption layers from the selected comp";
     var btnExportSrt = rowSecondary.add("button", undefined, "Export SRT");
     btnExportSrt.preferredSize.height = 26;
     styleButton(btnExportSrt, "secondary");
     btnExportSrt.helpTip = "Save captions as an .srt subtitle file (browse for location)";
-
     var btnCancel = rowSecondary.add("button", undefined, "Cancel");
     btnCancel.preferredSize.height = 26;
     styleButton(btnCancel, "danger");
     btnCancel.helpTip = "Stop the running transcription";
     setButtonEnabled(btnCancel, false);
-
     var txLog = cRun.add("edittext", undefined, "", { multiline: true, readonly: true, scrollable: true });
     txLog.preferredSize.height = 40;
     txLog.alignment           = ["fill", "fill"];
     styleField(txLog);
     setFg(txLog, THEME.dim);
     setFont(txLog, 8, false);
-
     // =========================================================================
     //  SCREEN 2: EDIT TEXT   (Selected Text Layer -> Load -> Edit -> Apply)
     // =========================================================================
     var cEdit = addCard(screenEdit, null, "EDIT LAYER TEXT");
     cEdit.alignment = ["fill", "fill"];
-
     var lblEditTarget = cEdit.add("statictext", undefined, "Layer: [None loaded]");
     styleLabel(lblEditTarget, THEME.accent, 9, true);
-
     var lblEditHint = cEdit.add("statictext", undefined, "Select a text layer in the Timeline, click Load, edit the text (Enter = new line), then Apply & Regenerate.", { multiline: true });
     lblEditHint.preferredSize = [260, 24];
     styleLabel(lblEditHint, THEME.faint, 8, false);
-
     var etEditTranscript = cEdit.add("edittext", undefined, "", { multiline: true, scrollable: true });
     etEditTranscript.preferredSize.height = 160;
     etEditTranscript.alignment           = ["fill", "fill"];
     styleField(etEditTranscript, 10);
-
     var rowEditColor = addRow(cEdit, "Color", 42);
     var ddEditColor = addDropdown(rowEditColor, editColLabels);
     ddEditColor.selection = 0;
@@ -3606,32 +3374,26 @@ function buildUI(root) {
     btnEditPickColor.preferredSize = [40, 22];
     styleButton(btnEditPickColor, "secondary");
     btnEditPickColor.helpTip = "Pick text fill colour with the AE colour picker";
-
     var rowEditBtns = cEdit.add("group");
     rowEditBtns.orientation   = "row";
     rowEditBtns.alignment     = ["fill", "top"];
     rowEditBtns.alignChildren = ["left", "center"];
     rowEditBtns.spacing       = 6;
     rowEditBtns.margins       = 0;
-
     var btnEditLoad = rowEditBtns.add("button", undefined, "Load");
     btnEditLoad.preferredSize = [56, 28];
     styleButton(btnEditLoad, "secondary");
     btnEditLoad.helpTip = "Load the selected timeline text layer into the editor";
-
     var btnEditApply = rowEditBtns.add("button", undefined, "Apply & Regenerate");
     btnEditApply.alignment          = ["fill", "center"];
     btnEditApply.preferredSize.height = 28;
     styleButton(btnEditApply, "primary");
     btnEditApply.helpTip = "Write the edited text back to the layer and re-apply the current Style";
-
     var btnEditBack = rowEditBtns.add("button", undefined, "Back");
     btnEditBack.preferredSize = [52, 28];
     styleButton(btnEditBack, "ghost");
-
     var lblEditStatus = cEdit.add("statictext", undefined, "Select a timeline text layer and click Load.");
     styleLabel(lblEditStatus, THEME.dim, 8, false);
-
     // =========================================================================
     //  SCREEN 3: SETTINGS   (Text & Color | Layout | Engine)
     // =========================================================================
@@ -3640,21 +3402,18 @@ function buildUI(root) {
         { key: "layout", label: "Layout"       },
         { key: "engine", label: "Engine"       }
     ], function (key) { switchSettingsPage(key); });
-
     var settingsStack = screenSettings.add("group");
     setStack(settingsStack);
     settingsStack.alignment     = ["fill", "fill"];
     settingsStack.alignChildren = ["fill", "top"];
     settingsStack.margins       = 0;
     settingsStack.spacing       = 0;
-
     var pageText = settingsStack.add("group");
     pageText.orientation   = "column";
     pageText.alignChildren = ["fill", "top"];
     pageText.alignment     = ["fill", "fill"];
     pageText.spacing       = 6;
     pageText.margins       = 0;
-
     var pageLayout = settingsStack.add("group");
     pageLayout.orientation   = "column";
     pageLayout.alignChildren = ["fill", "top"];
@@ -3662,7 +3421,6 @@ function buildUI(root) {
     pageLayout.spacing       = 6;
     pageLayout.margins       = 0;
     pageLayout.visible       = false;
-
     var pageEngine = settingsStack.add("group");
     pageEngine.orientation   = "column";
     pageEngine.alignChildren = ["fill", "top"];
@@ -3670,27 +3428,21 @@ function buildUI(root) {
     pageEngine.spacing       = 6;
     pageEngine.margins       = 0;
     pageEngine.visible       = false;
-
     // ---- PAGE: TEXT & COLOR ----
     var cFonts = addCard(pageText, null, "FONTS");
-
     var rowDefFont = addRow(cFonts, "Default", 56);
     var ddDefFont = addDropdown(rowDefFont, ["[Use Template Font]"].concat(fontLabels));
     ddDefFont.alignment = ["fill", "center"];
     styleField(ddDefFont);
     ddDefFont.helpTip = "Overrides the font of every template (leave on template font to keep each template's own font)";
-
     var rowDefHindiFont = addRow(cFonts, "Hindi", 56);
     var ddDefHindiFont = addDropdown(rowDefHindiFont, ["[Auto Devanagari Font]"].concat(fontLabels));
     ddDefHindiFont.alignment = ["fill", "center"];
     styleField(ddDefHindiFont);
     ddDefHindiFont.helpTip = "Font used when captions contain Devanagari script";
-
     var lblHindiFontNote = cFonts.add("statictext", undefined, "Devanagari: checking...");
     styleLabel(lblHindiFontNote, THEME.dim, 8, false);
-
     var cColors = addCard(pageText, null, "COLORS");
-
     var rowDefKar = addRow(cColors, "Karaoke", 56);
     var ddDefKaraoke = addDropdown(rowDefKar, karLabels);
     ddDefKaraoke.alignment = ["fill", "center"];
@@ -3705,7 +3457,6 @@ function buildUI(root) {
     var btnPickColor = rowDefKar.add("button", undefined, "Pick");
     btnPickColor.preferredSize = [40, 22];
     styleButton(btnPickColor, "secondary");
-
     var rowDefStroke = addRow(cColors, null);
     var chkDefStroke = addChip(rowDefStroke, "Stroke", Boolean(ST.settings.strokeEnabled), "Add an outline to the caption text");
     var lblStrokeW = rowDefStroke.add("statictext", undefined, "W");
@@ -3720,9 +3471,7 @@ function buildUI(root) {
     var btnPickStroke = rowDefStroke.add("button", undefined, "Pick");
     btnPickStroke.preferredSize = [40, 22];
     styleButton(btnPickStroke, "secondary");
-
     var cPrompt = addCard(pageText, null, "PROMPT & DICTIONARY");
-
     var rowDefPrompt = addRow(cPrompt, "Words", 56);
     var etDefPrompt = rowDefPrompt.add("edittext", undefined, ST.settings.extraPrompt);
     etDefPrompt.alignment = ["fill", "center"];
@@ -3736,7 +3485,6 @@ function buildUI(root) {
     btnOpenDict.preferredSize = [36, 22];
     styleButton(btnOpenDict, "ghost");
     btnOpenDict.helpTip = "Open the raw dictionary JSON file externally";
-
     var rowQuickDict = addRow(cPrompt, "Quick Fix", 56);
     var etQuickWrong = rowQuickDict.add("edittext", undefined, "");
     etQuickWrong.alignment = ["fill", "center"];
@@ -3752,13 +3500,10 @@ function buildUI(root) {
     btnQuickAddDict.preferredSize = [46, 22];
     styleButton(btnQuickAddDict, "secondary");
     btnQuickAddDict.helpTip = "Save Wrong -> Correct rule into hinglish_dict.json right away";
-
     var lblDictSummary = cPrompt.add("statictext", undefined, "Dictionary: checking...");
     styleLabel(lblDictSummary, THEME.dim, 8, false);
-
     // ---- PAGE: LAYOUT ----
     var cLayout = addCard(pageLayout, null, "SIZE & POSITION");
-
     var rowDefNum = addRow(cLayout, "Size", 56);
     var etDefSize = rowDefNum.add("edittext", undefined, String(ST.settings.defaultSize));
     etDefSize.preferredSize.width = 36;
@@ -3776,7 +3521,6 @@ function buildUI(root) {
     ddDefMaxLines.preferredSize.width = 44;
     styleField(ddDefMaxLines);
     ddDefMaxLines.helpTip = "How many rows a caption block may stack";
-
     var rowDefPos = addRow(cLayout, "Pos Y", 56);
     var etDefPosY = rowDefPos.add("edittext", undefined, String(ST.settings.defaultPosY));
     etDefPosY.preferredSize.width = 48;
@@ -3794,19 +3538,14 @@ function buildUI(root) {
     etDefSyncMs.helpTip = "Global timing offset in milliseconds (negative = earlier, positive = later)";
     var lblMs = rowDefPos.add("statictext", undefined, "ms");
     styleLabel(lblMs, THEME.faint, 8, false);
-
     var cBehave = addCard(pageLayout, null, "BEHAVIOUR");
-
     var rowDefFlags1 = addRow(cBehave, null);
     var chkDefNeverRep   = addChip(rowDefFlags1, "No Repeat Color", Boolean(ST.settings.neverRepeatColor), "Never use the same colour for two neighbouring words");
     var chkDefStripPunct = addChip(rowDefFlags1, "Strip Punct", Boolean(ST.settings.stripPunct), "Remove punctuation at the start/end of each word");
-
     var rowDefFlags2 = addRow(cBehave, null);
     var chkDefResScale   = addChip(rowDefFlags2, "Res-Aware Scale", Boolean(ST.settings.resAwareScaling), "Scale font, stroke and motion with composition height");
-
     // ---- PAGE: ENGINE ----
     var cEngine = addCard(pageEngine, null, "TRANSCRIPTION");
-
     var rowDefLang = addRow(cEngine, "Speech", 56);
     var ddDefLang = addDropdown(rowDefLang, langLabels);
     ddDefLang.alignment = ["fill", "center"];
@@ -3814,32 +3553,26 @@ function buildUI(root) {
     var ddDefModel = addDropdown(rowDefLang, MODEL_NAMES);
     ddDefModel.preferredSize.width = 78;
     styleField(ddDefModel);
-
     var rowDefGenMode = addRow(cEngine, "Engine", 56);
     var ddDefGenMode = addDropdown(rowDefGenMode, genModeLabels);
     ddDefGenMode.alignment = ["fill", "center"];
     styleField(ddDefGenMode);
     ddDefGenMode.helpTip = "Single Layer (Current) or Hybrid Mode (per-word layers inside timeline Caption Groups)";
-
     var rowDefHybridIn = addRow(cEngine, "In-Point", 56);
     var ddDefHybridInPt = addDropdown(rowDefHybridIn, hybInLabels);
     ddDefHybridInPt.alignment = ["fill", "center"];
     styleField(ddDefHybridInPt);
     ddDefHybridInPt.helpTip = "Controls default word inPoint animation timing in Hybrid Mode";
-
     var cSystem = addCard(pageEngine, null, "SYSTEM");
-
     var btnRunPreflight = cSystem.head.add("button", undefined, "Check");
     btnRunPreflight.alignment     = ["right", "center"];
     btnRunPreflight.preferredSize = [48, 20];
     styleButton(btnRunPreflight, "secondary");
     btnRunPreflight.helpTip = "Re-run the Python / CUDA / model / project checks";
-
     var lblPfPython  = addStatusLine(cSystem, "Python: checking...");
     var lblPfCuda    = addStatusLine(cSystem, "CUDA GPU: checking...");
     var lblPfModel   = addStatusLine(cSystem, "Model: checking...");
     var lblPfProject = addStatusLine(cSystem, "Project: checking...");
-
     // ---- SETTINGS ACTIONS (always visible) ----
     var rowDefBtns = screenSettings.add("group");
     rowDefBtns.orientation   = "row";
@@ -3847,24 +3580,19 @@ function buildUI(root) {
     rowDefBtns.alignChildren = ["left", "center"];
     rowDefBtns.spacing       = 6;
     rowDefBtns.margins       = 0;
-
     var btnSaveSettings = rowDefBtns.add("button", undefined, "Save Defaults");
     btnSaveSettings.alignment            = ["fill", "center"];
     btnSaveSettings.preferredSize.height = 28;
     styleButton(btnSaveSettings, "primary");
     btnSaveSettings.helpTip = "Save these defaults and apply them to the Captions tab";
-
     var btnResetSettings = rowDefBtns.add("button", undefined, "Reset");
     btnResetSettings.preferredSize = [56, 28];
     styleButton(btnResetSettings, "secondary");
-
     var btnBackCaptions = rowDefBtns.add("button", undefined, "Back");
     btnBackCaptions.preferredSize = [52, 28];
     styleButton(btnBackCaptions, "ghost");
-
     var lblSettingsStatus = screenSettings.add("statictext", undefined, "Settings apply across templates & persist locally.");
     styleLabel(lblSettingsStatus, THEME.faint, 8, false);
-
     // -------------------------------------------------------------------------
     //  PERSISTENT STATUS BAR (visible on every tab)
     // -------------------------------------------------------------------------
@@ -3874,34 +3602,27 @@ function buildUI(root) {
     footer.alignChildren = ["fill", "top"];
     footer.spacing       = 4;
     footer.margins       = [2, 0, 2, 0];
-
     var statusRow = footer.add("group");
     statusRow.orientation   = "row";
     statusRow.alignment     = ["fill", "top"];
     statusRow.alignChildren = ["left", "center"];
     statusRow.spacing       = 6;
     statusRow.margins       = 0;
-
     var statusDot = statusRow.add("panel", undefined, "");
     statusDot.margins       = 0;
     statusDot.preferredSize = [8, 8];
     setBg(statusDot, THEME.ok);
-
     var lblStatus = statusRow.add("statictext", undefined, "Ready.");
     lblStatus.alignment = ["fill", "center"];
     styleLabel(lblStatus, THEME.ok, 8, false);
-
     var lblEta = statusRow.add("statictext", undefined, "");
     lblEta.alignment = ["right", "center"];
     styleLabel(lblEta, THEME.dim, 8, false);
-
     var lblPct = statusRow.add("statictext", undefined, "");
     lblPct.alignment          = ["right", "center"];
     lblPct.preferredSize.width = 30;
     styleLabel(lblPct, THEME.text, 8, true);
-
     var pb = makeProgressBar(footer, 6);
-
     // -------------------------------------------------------------------------
     //  UI HELPERS
     // -------------------------------------------------------------------------
@@ -3912,7 +3633,6 @@ function buildUI(root) {
         try { w.layout.layout(true); } catch (e) {}
         try { w.update(); } catch (e2) {}
     }
-
     function setStatus(msg, colorRgb, etaStr) {
         var col = colorRgb || THEME.ok;
         var full = String(msg === undefined || msg === null ? "" : msg);
@@ -3922,7 +3642,6 @@ function buildUI(root) {
         setBg(statusDot, col);
         lblEta.text = etaStr ? fitText(String(etaStr), 14) : "";
     }
-
     function setProgress(pct) {
         var v = Math.max(0, Math.min(100, Math.round(Number(pct) || 0)));
         pb.setColor(v >= 100 ? THEME.ok : THEME.accent);
@@ -3930,7 +3649,6 @@ function buildUI(root) {
         lblPct.text = (v > 0) ? (v + "%") : "";
         setFg(lblPct, v >= 100 ? THEME.ok : THEME.text);
     }
-
     function refreshApplyButtonState() {
         var canApply = !ST.busy && (
             Boolean(ST.stagedWords && ST.stagedWords.length > 0) ||
@@ -3938,7 +3656,6 @@ function buildUI(root) {
         );
         setButtonEnabled(btnApply, canApply);
     }
-
     function setBusy(isBusy) {
         ST.busy = isBusy;
         setButtonEnabled(btnGenerate, !isBusy);
@@ -3954,12 +3671,10 @@ function buildUI(root) {
         btnGenerate.text = isBusy ? "WORKING..." : "GENERATE SRT";
         refreshApplyButtonState();
     }
-
     function getSelectedComp() {
         if (!ddComp.selection || ST.comps.length === 0) { return null; }
         return ST.comps[ddComp.selection.index] || null;
     }
-
     function getNonCaptionSelectedLayers(comp) {
         var out = [];
         if (!comp) { return out; }
@@ -3971,7 +3686,6 @@ function buildUI(root) {
         } catch (e) {}
         return out;
     }
-
     function getSelectedTargetSpec() {
         if (!ddLayer.selection || ST.targetEntries.length === 0) {
             return { kind: "entire", layer: null, layers: [] };
@@ -3983,7 +3697,6 @@ function buildUI(root) {
         }
         return { kind: entry.kind, layer: entry.layer, layers: entry.layer ? [entry.layer] : [] };
     }
-
     function updateSourceSummary() {
         var comp = getSelectedComp();
         if (!comp) {
@@ -4014,7 +3727,6 @@ function buildUI(root) {
         }
         lblSourceInfo.text = summary;
     }
-
     function populateLayers(comp, preferredLayer) {
         ddLayer.removeAll();
         ST.targetEntries = [];
@@ -4024,23 +3736,18 @@ function buildUI(root) {
             updateSourceSummary();
             return;
         }
-
         ddLayer.add("item", "[Entire Comp] (place at top)");
         ST.targetEntries.push({ kind: "entire", layer: null });
-
         ddLayer.add("item", "[Work Area Only] (range -> top)");
         ST.targetEntries.push({ kind: "work_area", layer: null });
-
         var selTimeline = getNonCaptionSelectedLayers(comp);
         ddLayer.add("item", "[Batch: Selected Layers (" + selTimeline.length + ")]");
         ST.targetEntries.push({ kind: "batch", layer: null });
-
         var targetIdx = 0;
         if (!preferredLayer && selTimeline.length > 1) {
             targetIdx = 2; // Auto-pick Batch when 2+ timeline layers are highlighted
         }
         var firstSel = preferredLayer || (selTimeline.length === 1 ? selTimeline[0] : null);
-
         for (var i = 1; i <= comp.layers.length; i++) {
             var lyr = comp.layers[i];
             if (lyr.name.indexOf("ACAP_") === 0) { continue; }
@@ -4059,27 +3766,22 @@ function buildUI(root) {
         ddLayer.selection = ddLayer.items[targetIdx];
         updateSourceSummary();
     }
-
     function syncProjectComps(forcePickActive) {
         ddComp.removeAll();
         ST.comps = [];
         ST.lastProjectItems = app.project ? app.project.numItems : 0;
-
         if (!app.project || app.project.numItems === 0) {
             ddComp.add("item", "(No comps - open a project)");
             ddComp.selection = 0;
             populateLayers(null, null);
             return;
         }
-
         var activeComp = null;
         try {
             if (app.project.activeItem instanceof CompItem) { activeComp = app.project.activeItem; }
         } catch (e) {}
-
         var bestCompIdx = 0;
         var foundSelectedComp = null;
-
         for (var i = 1; i <= app.project.numItems; i++) {
             var item = app.project.item(i);
             if (item instanceof CompItem) {
@@ -4097,20 +3799,17 @@ function buildUI(root) {
                 }
             }
         }
-
         if (ST.comps.length === 0) {
             ddComp.add("item", "(No comps in project)");
             ddComp.selection = 0;
             populateLayers(null, null);
             return;
         }
-
         ddComp.selection = ddComp.items[bestCompIdx];
         populateLayers(ST.comps[bestCompIdx], null);
         try { syncSrtSummary(); } catch (eSs) {}
         safeLayout();
     }
-
     function switchSourceMode(modeKey) {
         ST.sourceMode = (modeKey === "srt") ? "srt" : "layer";
         srcPageLayer.visible = (ST.sourceMode === "layer");
@@ -4120,7 +3819,6 @@ function buildUI(root) {
         refreshApplyButtonState();
         safeLayout();
     }
-
     function switchScreen(tabName) {
         screenCaptions.visible = (tabName === "captions");
         screenEdit.visible     = (tabName === "edit");
@@ -4128,7 +3826,6 @@ function buildUI(root) {
         mainNav.paint(tabName);
         safeLayout();
     }
-
     function switchSettingsPage(pageKey) {
         pageText.visible   = (pageKey === "text");
         pageLayout.visible = (pageKey === "layout");
@@ -4136,18 +3833,15 @@ function buildUI(root) {
         settingsNav.paint(pageKey);
         safeLayout();
     }
-
     function updateSwatchColor(hex) {
         var norm = normalizeHexColor(hex, "#FFD700");
         var rgb = hexToRgbNorm(norm);
         setBg(swatchPreview, rgb);
     }
-
     function updateEditSwatchColor(hex) {
         var norm = normalizeHexColor(hex, "#FFFFFF");
         setBg(editColorSwatch, hexToRgbNorm(norm));
     }
-
     function syncEditColorDropdownForHex(hex) {
         var norm = normalizeHexColor(hex, "#FFFFFF");
         var idx = EDIT_COLOR_PRESETS.length - 1;
@@ -4156,7 +3850,6 @@ function buildUI(root) {
         }
         if (ddEditColor.items.length > idx) { ddEditColor.selection = ddEditColor.items[idx]; }
     }
-
     function pickHexInto(hexEdit, onApplied) {
         var curInt = parseInt(normalizeHexColor(hexEdit.text, "#FFD700").substring(1), 16);
         var picked = -1;
@@ -4167,7 +3860,6 @@ function buildUI(root) {
             if (onApplied) { onApplied(newHex); }
         }
     }
-
     function selectDropdownByLangAndModel(langCode, modelName) {
         for (var li2 = 0; li2 < LANGUAGES.length; li2++) {
             if (LANGUAGES[li2].code === langCode) { ddLang.selection = ddLang.items[li2]; break; }
@@ -4176,7 +3868,6 @@ function buildUI(root) {
             if (MODEL_NAMES[mi] === modelName) { ddModel.selection = ddModel.items[mi]; break; }
         }
     }
-
     function setLabelTone(lbl, isOk, msg, neutral) {
         var full = String(msg === undefined || msg === null ? "" : msg);
         lbl.text = fitText(full, 50);
@@ -4185,7 +3876,6 @@ function buildUI(root) {
         setFg(lbl, col);
         if (lbl.__dot) { setBg(lbl.__dot, col); }
     }
-
     function updateHindiFontWarning() {
         var hIdx = ddDefHindiFont.selection ? ddDefHindiFont.selection.index : 0;
         var chosenEntry = (hIdx > 0 && ST.fonts[hIdx - 1]) ? ST.fonts[hIdx - 1] : findAutoDevanagariFont(ST.fonts);
@@ -4199,10 +3889,8 @@ function buildUI(root) {
         if (langSel && langSel.code === "hi" && !okDeva) { note = "ALERT: Hindi needs a Devanagari font (" + chosenEntry.label + ")"; }
         setLabelTone(lblHindiFontNote, okDeva, note);
     }
-
     function refreshPreflightUI(forceCudaProbe) {
         var mSel = MODEL_NAMES[ddDefModel.selection ? ddDefModel.selection.index : 3];
-
         if (forceCudaProbe) {
             // Full probe: starts Python once (can take a few seconds) -> only when Check is pressed
             var res = runPreflightChecks(mSel);
@@ -4214,21 +3902,17 @@ function buildUI(root) {
             safeLayout();
             return;
         }
-
         // Cheap checks only (no Python launch): script file, model cache folder, project file
         var pyOk = false;
         try { pyOk = (new File(PYTHON_EXE)).exists; } catch (e0) {}
         setLabelTone(lblPfPython, pyOk, pyOk ? "Python: Found (Python311)" : "Python: Missing (" + PYTHON_EXE + ")");
-
         if (ST.cudaProbe) {
             setLabelTone(lblPfCuda, ST.cudaProbe.ok, ST.cudaProbe.text);
         } else {
             setLabelTone(lblPfCuda, false, "CUDA GPU: not checked (press Check)", true);
         }
-
         var modOk = getHfModelCached(mSel);
         setLabelTone(lblPfModel, modOk, "Model (" + mSel + "): " + (modOk ? "Cached offline" : "Not cached (needs internet once)"));
-
         var projOk = false, projName = "";
         try {
             if (app.project && app.project.file && app.project.file.exists) { projOk = true; projName = app.project.file.name; }
@@ -4243,7 +3927,6 @@ function buildUI(root) {
             }
         }
         if (ddDefFont.items.length > defFontIdx) { ddDefFont.selection = ddDefFont.items[defFontIdx]; }
-
         var hindiIdx = 0;
         if (ST.settings.hindiFontPs) {
             for (var hi2 = 0; hi2 < ST.fonts.length; hi2++) {
@@ -4251,32 +3934,27 @@ function buildUI(root) {
             }
         }
         if (ddDefHindiFont.items.length > hindiIdx) { ddDefHindiFont.selection = ddDefHindiFont.items[hindiIdx]; }
-
         etDefSize.text    = String(ST.settings.defaultSize);
         etDefPosY.text    = String(ST.settings.defaultPosY !== undefined ? ST.settings.defaultPosY : 0.78);
         etDefWordGap.text = String(ST.settings.wordGap);
         var mLineIdx = Math.max(0, Math.min(2, (parseInt(ST.settings.maxLines, 10) || 1) - 1));
         if (ddDefMaxLines.items.length > mLineIdx) { ddDefMaxLines.selection = ddDefMaxLines.items[mLineIdx]; }
         etDefSyncMs.text  = String(ST.settings.syncOffsetMs || 0);
-
         for (var li3 = 0; li3 < LANGUAGES.length; li3++) {
             if (LANGUAGES[li3].code === ST.settings.defaultLang) { ddDefLang.selection = ddDefLang.items[li3]; break; }
         }
         for (var mi2 = 0; mi2 < MODEL_NAMES.length; mi2++) {
             if (MODEL_NAMES[mi2] === ST.settings.defaultModel) { ddDefModel.selection = ddDefModel.items[mi2]; break; }
         }
-
         for (var gm2 = 0; gm2 < GENERATION_MODES.length; gm2++) {
             if (GENERATION_MODES[gm2].id === ST.settings.generationMode) { ddDefGenMode.selection = ddDefGenMode.items[gm2]; break; }
         }
         for (var hi3 = 0; hi3 < HYBRID_INPOINT_MODES.length; hi3++) {
             if (HYBRID_INPOINT_MODES[hi3].id === ST.settings.hybridInPointMode) { ddDefHybridInPt.selection = ddDefHybridInPt.items[hi3]; break; }
         }
-
         chkDefStroke.setValue(Boolean(ST.settings.strokeEnabled));
         etDefStrokeW.text    = String(ST.settings.strokeWidth);
         etDefStrokeHex.text  = normalizeHexColor(ST.settings.strokeHex, "#000000");
-
         var normHex = normalizeHexColor(ST.settings.karaokeHex, "#FFD700");
         etDefKaraokeHex.text = normHex;
         var presetIdx = KARAOKE_COLOR_PRESETS.length - 1;
@@ -4285,7 +3963,6 @@ function buildUI(root) {
         }
         if (ddDefKaraoke.items.length > presetIdx) { ddDefKaraoke.selection = ddDefKaraoke.items[presetIdx]; }
         updateSwatchColor(normHex);
-
         etDefPrompt.text       = ST.settings.extraPrompt || "";
         chkDefNeverRep.setValue(Boolean(ST.settings.neverRepeatColor));
         chkDefStripPunct.setValue(Boolean(ST.settings.stripPunct));
@@ -4293,7 +3970,6 @@ function buildUI(root) {
         refreshDictSummary();
         updateHindiFontWarning();
     }
-
     function refreshDictSummary() {
         var dp = getActiveDictPath(ST.settings);
         var info = loadHinglishDict(dp);
@@ -4308,11 +3984,9 @@ function buildUI(root) {
         }
         try { lblDictSummary.helpTip = dp; } catch (e) {}
     }
-
     function openDictManagerDialog() {
         var curPath = getActiveDictPath(ST.settings);
         var curDict = loadHinglishDict(curPath);
-
         var dlg = new Window("dialog", "Hinglish Dictionary Manager", undefined, { resizeable: true });
         dlg.orientation   = "column";
         dlg.alignChildren = ["fill", "top"];
@@ -4320,7 +3994,6 @@ function buildUI(root) {
         dlg.margins       = 10;
         dlg.preferredSize = [430, 440];
         setBg(dlg, THEME.app);
-
         var cFile = addCard(dlg, null, "DICTIONARY FILE");
         var rowPath = addRow(cFile, "File", 46);
         var etDlgPath = rowPath.add("edittext", undefined, curPath);
@@ -4332,16 +4005,13 @@ function buildUI(root) {
         var btnDlgReload = rowPath.add("button", undefined, "Reload");
         btnDlgReload.preferredSize = [54, 22];
         styleButton(btnDlgReload, "ghost");
-
         var rowDlgHint = addRow(cFile, "Prompt", 46);
         var etDlgPrompt = rowDlgHint.add("edittext", undefined, curDict.initial_prompt || "");
         etDlgPrompt.alignment = ["fill", "center"];
         styleField(etDlgPrompt);
         etDlgPrompt.helpTip = "Optional initial_prompt saved inside the dictionary JSON";
-
         var cRules = addCard(dlg, null, "REPLACEMENTS");
         cRules.alignment = ["fill", "fill"];
-
         var rowSearch = addRow(cRules, "Search", 46);
         var etSearch = rowSearch.add("edittext", undefined, "");
         etSearch.alignment = ["fill", "center"];
@@ -4349,7 +4019,6 @@ function buildUI(root) {
         var lblRuleCount = rowSearch.add("statictext", undefined, "0 rules");
         lblRuleCount.preferredSize.width = 66;
         styleLabel(lblRuleCount, THEME.dim, 8, false);
-
         var lbRules = cRules.add("listbox", undefined, [], {
             numberOfColumns: 2,
             showHeaders: true,
@@ -4358,7 +4027,6 @@ function buildUI(root) {
         });
         lbRules.alignment     = ["fill", "fill"];
         lbRules.preferredSize = [390, 185];
-
         var rowEditRule = addRow(cRules, "Rule", 46);
         var etRuleWrong = rowEditRule.add("edittext", undefined, "");
         etRuleWrong.alignment = ["fill", "center"];
@@ -4368,7 +4036,6 @@ function buildUI(root) {
         var etRuleRight = rowEditRule.add("edittext", undefined, "");
         etRuleRight.alignment = ["fill", "center"];
         styleField(etRuleRight);
-
         var rowRuleBtns = cRules.add("group");
         rowRuleBtns.orientation   = "row";
         rowRuleBtns.alignment     = ["fill", "top"];
@@ -4383,8 +4050,7 @@ function buildUI(root) {
         var btnDlgClearCache = rowRuleBtns.add("button", undefined, "Clear Cache");
         btnDlgClearCache.preferredSize = [84, 24];
         styleButton(btnDlgClearCache, "ghost");
-        btnDlgClearCache.helpTip = "Delete cached *.words.json transcripts so new dictionary rules run fresh";
-
+        btnDlgClearCache.helpTip = "Delete cached .words.json transcripts so new dictionary rules run fresh";
         var rowDlgFoot = dlg.add("group");
         rowDlgFoot.orientation   = "row";
         rowDlgFoot.alignment     = ["fill", "bottom"];
@@ -4400,10 +4066,8 @@ function buildUI(root) {
         var btnDlgClose = rowDlgFoot.add("button", undefined, "Close");
         btnDlgClose.preferredSize = [60, 28];
         styleButton(btnDlgClose, "secondary");
-
         var lblDlgStatus = dlg.add("statictext", undefined, curDict.ok ? "Loaded dictionary." : (curDict.error || "New dictionary will be created on save."));
         styleLabel(lblDlgStatus, curDict.ok ? THEME.dim : THEME.warn, 8, false);
-
         var shownKeys = [];
         function rebuildRuleList(selectKey) {
             lbRules.removeAll();
@@ -4421,7 +4085,6 @@ function buildUI(root) {
                 try { lbRules.selection = lbRules.items[selIdx]; } catch (eSel) {}
             }
         }
-
         function loadFromPath(p) {
             curPath = trimStr(p) || DICT_JSON;
             etDlgPath.text = curPath;
@@ -4431,7 +4094,6 @@ function buildUI(root) {
             lblDlgStatus.text = curDict.ok ? ("Loaded " + countDictEntries(curDict.replacements) + " rules.") : (curDict.error || "Ready to create on save.");
             setFg(lblDlgStatus, curDict.ok ? THEME.ok : THEME.warn);
         }
-
         lbRules.onChange = function () {
             if (!lbRules.selection) { return; }
             var idx = lbRules.selection.index;
@@ -4441,10 +4103,8 @@ function buildUI(root) {
                 etRuleRight.text = String(curDict.replacements[k] || "");
             }
         };
-
         etSearch.onChanging = function () { rebuildRuleList(null); };
         etSearch.onChange   = function () { rebuildRuleList(null); };
-
         btnRuleAddUpd.onClick = function () {
             var wk = trimStr(etRuleWrong.text).toLowerCase();
             var rv = trimStr(etRuleRight.text);
@@ -4459,7 +4119,6 @@ function buildUI(root) {
             lblDlgStatus.text = (existed ? "Updated" : "Added") + " '" + wk + "' -> '" + rv + "' (click Save Dictionary).";
             setFg(lblDlgStatus, THEME.warn);
         };
-
         btnRuleDel.onClick = function () {
             var wk = "";
             if (lbRules.selection && lbRules.selection.index >= 0 && lbRules.selection.index < shownKeys.length) {
@@ -4479,27 +4138,23 @@ function buildUI(root) {
             lblDlgStatus.text = "Deleted '" + wk + "' (click Save Dictionary to persist).";
             setFg(lblDlgStatus, THEME.warn);
         };
-
         btnDlgBrowse.onClick = function () {
             var picked = null;
-            try { picked = File.openDialog("Select Hinglish Dictionary JSON", "*.json"); } catch (e) {}
+            try { picked = File.openDialog("Select Hinglish Dictionary JSON", ".json"); } catch (e) {}
             if (picked) { loadFromPath(picked.fsName); }
         };
         btnDlgReload.onClick = function () { loadFromPath(etDlgPath.text); };
-
         btnDlgClearCache.onClick = function () {
             var cleared = clearCachedTranscripts();
             ST.cachedWords = null; ST.cachedKey = ""; ST.cachedPath = "";
             lblDlgStatus.text = "Cleared " + cleared + " cached transcript file(s).";
             setFg(lblDlgStatus, THEME.ok);
         };
-
         btnDlgOpenFile.onClick = function () {
             var df = new File(trimStr(etDlgPath.text) || DICT_JSON);
             if (!df.exists) { lblDlgStatus.text = "File does not exist yet — click Save Dictionary first."; setFg(lblDlgStatus, THEME.err); return; }
             try { df.execute(); } catch (e) { alert("Edit this file manually:\n" + df.fsName); }
         };
-
         btnDlgSave.onClick = function () {
             curPath = trimStr(etDlgPath.text) || DICT_JSON;
             curDict.initial_prompt = trimStr(etDlgPrompt.text);
@@ -4517,41 +4172,47 @@ function buildUI(root) {
                 setFg(lblDlgStatus, THEME.err);
             }
         };
-
         btnDlgClose.onClick = function () { dlg.close(); };
-
         dlg.onResizing = dlg.onResize = function () { try { this.layout.resize(); } catch (e) {} };
         rebuildRuleList(null);
         dlg.center();
         dlg.show();
     }
-
     function resolveFontForLanguageAndText(baseCandidates, langCode, sampleText) {
         var needsDeva = (langCode === "hi") || hasDevanagariText(sampleText);
+        // Memoized: caption generation resolves the font once per script type
+        // instead of scanning the whole font list for every layer.
+        var memoKey = (needsDeva ? "D" : "L") + "|" + (baseCandidates ? baseCandidates.join(",") : "");
+        var memoHit = ST.fontMemo[memoKey];
+        if (memoHit) { return memoHit; }
+        var resolved = null;
         if (needsDeva) {
             var manualHindi = findFontEntryByPs(ST.fonts, ST.settings.hindiFontPs);
-            if (manualHindi) { return manualHindi; }
-            var autoHindi = findAutoDevanagariFont(ST.fonts);
-            if (autoHindi) { return autoHindi; }
+            if (manualHindi) {
+                resolved = manualHindi;
+            } else {
+                var autoHindi = findAutoDevanagariFont(ST.fonts);
+                if (autoHindi) { resolved = autoHindi; }
+            }
         }
-        if (ST.settings.defaultFontPs) {
-            var defEntry = findFontEntryByPs(ST.fonts, ST.settings.defaultFontPs);
-            if (defEntry) { return defEntry; }
+        if (!resolved && ST.settings.defaultFontPs) {
+            resolved = findFontEntryByPs(ST.fonts, ST.settings.defaultFontPs);
         }
-        var bestIdx = findBestFontIndex(ST.fonts, baseCandidates);
-        return ST.fonts[bestIdx] || null;
+        if (!resolved) {
+            var bestIdx = findBestFontIndex(ST.fonts, baseCandidates);
+            resolved = ST.fonts[bestIdx] || null;
+        }
+        if (resolved) { ST.fontMemo[memoKey] = resolved; }
+        return resolved;
     }
-
     function updateLineFieldStates() {
         var wModeObj = WORD_DISPLAY_MODES[ddWordMode.selection ? ddWordMode.selection.index : 0];
         var multiWord = (ST.settings.generationMode === "hybrid") || (wModeObj.id !== "single_word");
         etWpl.enabled      = multiWord;
         etMaxChars.enabled = multiWord;
     }
-
     function applyTemplateToControls(tplKey) {
         var tpl = STYLES[tplKey] || STYLES[STYLE_KEYS[0]];
-
         for (var wmi = 0; wmi < WORD_DISPLAY_MODES.length; wmi++) {
             if (WORD_DISPLAY_MODES[wmi].id === tpl.wordMode) {
                 ddWordMode.selection = ddWordMode.items[wmi];
@@ -4567,16 +4228,13 @@ function buildUI(root) {
         etPopScale.text = String(tpl.popS);
         chkMultiColor.setValue(Boolean(tpl.multiColor));
         chkCaps.setValue(Boolean(tpl.caps));
-
         etWpl.text      = String(tpl.wpl);
         etMaxChars.text = String(tpl.maxChars);
         etSize.text     = String((!isNaN(ST.settings.defaultSize) && ST.settings.defaultSize > 0) ? ST.settings.defaultSize : DEFAULT_SIZE);
         chkShadow.setValue(Boolean(tpl.shadow));
-
         updateLineFieldStates();
         safeLayout();
     }
-
     function readCurrentStyle() {
         var tplKey = ddTpl.selection ? ddTpl.selection.text : STYLE_KEYS[0];
         var base = STYLES[tplKey] || STYLES[STYLE_KEYS[0]];
@@ -4593,15 +4251,12 @@ function buildUI(root) {
         var parsedSize = parseFloat(etSize.text);
         var sizeVal = (!isNaN(parsedSize) && parsedSize > 0) ? parsedSize : defSize;
         var hiRgb = (wModeObj.id === "karaoke") ? hexToRgbNorm(ST.settings.karaokeHex) : base.hiColor;
-
         var nudgeMs = parseFloat(etNudgeMs.text);
         if (isNaN(nudgeMs)) { nudgeMs = 0; }
         var syncMs = parseFloat(ST.settings.syncOffsetMs);
         if (isNaN(syncMs)) { syncMs = 0; }
         var offsetSec = (syncMs + nudgeMs) / 1000.0;
-
         var maxLinesVal = Math.max(1, Math.min(3, parseInt(ST.settings.maxLines, 10) || 1));
-
         return {
             name:              tplKey,
             plain:             Boolean(base.plain),
@@ -4642,22 +4297,14 @@ function buildUI(root) {
             }
         };
     }
-
     function buildCacheKey(comp, spec, langCode, modelName) {
         var span = getCompTimeSpanForTarget(comp, spec);
-        var tag = spec.kind;
-        if (spec.kind === "layer" && spec.layer) {
-            try { tag = spec.layer.name; } catch (e) { tag = "layer"; }
-        } else if (spec.kind === "batch") {
-            tag = "BATCH_" + spec.layers.length;
-        }
-        var baseId = comp.name + "|" + tag;
+        var baseId = buildTargetBaseId(comp, spec);
         var dInfo = loadHinglishDict(getActiveDictPath(ST.settings));
         var promptSig = strHash((ST.settings.extraPrompt || "") + "|" + (dInfo.initial_prompt || ""));
-        var tail = Math.round(span.start * 100) + "_" + Math.round(span.end * 100) + "_" + langCode + "_" + modelName + "_" + promptSig;
-        return sanitizeFileKey(baseId, 28) + "_" + strHash(baseId) + "_" + sanitizeFileKey(tail, 60);
+        var tail = Math.round(span.start * 100) + "" + Math.round(span.end * 100) + "" + langCode + "" + modelName + "" + promptSig;
+        return sanitizeFileKey(baseId, 28) + strHash(baseId) + sanitizeFileKey(tail, 60);
     }
-
     function readJsonWordsIfValid(filePath) {
         var f = new File(filePath);
         if (!f.exists) { return null; }
@@ -4673,7 +4320,6 @@ function buildUI(root) {
         } catch (e) {}
         return null;
     }
-
     function getActiveCacheContext() {
         var comp = getSelectedComp();
         if (!comp) { return null; }
@@ -4686,7 +4332,6 @@ function buildUI(root) {
         var words     = rawWords ? applyDictToWords(rawWords, langObj.code, ST.settings) : null;
         return { comp: comp, spec: spec, langObj: langObj, modelName: modelName, cacheKey: cacheKey, cachePath: cachePath, words: words };
     }
-
     function findSelectedTextLayerInComp(comp) {
         if (!comp) { return null; }
         try {
@@ -4702,7 +4347,6 @@ function buildUI(root) {
         } catch (e2) {}
         return null;
     }
-
     function loadSelectedLayerIntoEditor() {
         var comp = getSelectedComp();
         if (!comp && app.project && app.project.activeItem instanceof CompItem) {
@@ -4720,7 +4364,6 @@ function buildUI(root) {
             lblEditStatus.text = "Select a Text Layer in Timeline first, then click Load.";
             return false;
         }
-
         var docTxt = "";
         var curHex = "#FFFFFF";
         try {
@@ -4746,7 +4389,6 @@ function buildUI(root) {
         lblEditStatus.text = "Loaded text layer! Edit text or colour, then click Apply & Regenerate.";
         return true;
     }
-
     function applyLayerEditorChanges() {
         var ctxEdit = ST.editLayer;
         if (!ctxEdit || !ctxEdit.layer) {
@@ -4756,19 +4398,17 @@ function buildUI(root) {
         var lyr = ctxEdit.layer;
         var comp = ctxEdit.comp;
         try {
-            var _testName = lyr.name; // Check layer was not deleted
+            var testName = lyr.name; // Check layer was not deleted
         } catch (e) {
             alert("Target layer is no longer in the composition. Select a layer and click Load.");
             ST.editLayer = null;
             return false;
         }
-
-        if (lyr.name.indexOf("ACAP_") !== 0) {
+        if (lyr.name.indexOf("ACAP") !== 0) {
             if (!confirm("'" + lyr.name + "' is not an AutoCaption layer.\nApply & Regenerate will replace its text animators and drop shadow. Continue?")) {
                 return false;
             }
         }
-
         var editedTxt = String(etEditTranscript.text || "");
         var style = readCurrentStyle();
         var offSec = Number(style.word.offsetSec || 0);
@@ -4781,7 +4421,6 @@ function buildUI(root) {
             alert("Layer text cannot be empty.");
             return false;
         }
-
         // Prepare styling without overwriting manual case/punct if user deliberately typed specific text, unless CAPS is on
         var prepared = prepareWords(builtWords, {
             caps:        style.word.caps,
@@ -4789,7 +4428,6 @@ function buildUI(root) {
             neverRepeat: style.word.neverRepeat,
             offsetSec:   shiftSec
         });
-
         var hasEditColor = Boolean(ST.editColorDirty);
         var editColorRgb = hasEditColor ? hexToRgbNorm(normalizeHexColor(etEditColorHex.text, "#FFFFFF")) : null;
         if (hasEditColor) {
@@ -4798,20 +4436,17 @@ function buildUI(root) {
                 prepared[ewi].lockColor = true;
             }
         }
-
         app.beginUndoGroup("AutoCaption Edit Layer");
         try {
             var isHybridChild = false;
             try { isHybridChild = Boolean(lyr.parent && lyr.parent.name.indexOf("ACAP_GRP_") === 0); } catch (e0) {}
-
             if (lyr.name.indexOf("ACAP_") === 0) {
-                var hybMatch = lyr.name.match(/^(ACAP_G\d+_W\d+_)/);
-                var numMatch = lyr.name.match(/^ACAP_(\d+)_/);
-                var numPrefix = hybMatch ? hybMatch[1] : (numMatch ? ("ACAP_" + numMatch[1] + "_") : "ACAP_ED_");
+                var hybMatch = lyr.name.match(/^(ACAP_G\d+W\d+)/);
+                var numMatch = lyr.name.match(/^ACAP_(\d+)/);
+                var numPrefix = hybMatch ? hybMatch[1] : (numMatch ? ("ACAP" + numMatch[1] + "") : "ACAP_ED");
                 var preview = formatCaptionWordsLayout(prepared).text.replace(/\r/g, " ").substring(0, 18);
                 lyr.name = numPrefix + preview;
             }
-
             if (isHybridChild) {
                 var singleWordStr = formatCaptionWordsLayout(prepared).text.replace(/\r/g, " ");
                 var firstPrep = prepared[0];
@@ -4847,13 +4482,11 @@ function buildUI(root) {
         } finally {
             app.endUndoGroup();
         }
-
         lblEditTarget.text = fitText("Layer: " + lyr.name + " (" + lyr.inPoint.toFixed(2) + "s-" + lyr.outPoint.toFixed(2) + "s)", 52);
         lblEditStatus.text = "Updated layer \"" + lyr.name + "\" (" + prepared.length + " words).";
         setStatus("Edited layer \"" + lyr.name + "\".");
         return true;
     }
-
     function getSrtAnchorShiftSec(comp, spec) {
         var idx = ddSrtAnchor.selection ? ddSrtAnchor.selection.index : 0;
         if (idx === 1) {
@@ -4869,7 +4502,6 @@ function buildUI(root) {
         }
         return 0;
     }
-
     function updateSrtParseStatus() {
         var txt = String(etSrtContent.text || "");
         if (!trimStr(txt)) {
@@ -4896,7 +4528,6 @@ function buildUI(root) {
         refreshApplyButtonState();
         return parsed;
     }
-
     function loadSrtFilePath(filePath) {
         var p = trimStr(filePath);
         if (!p) { return false; }
@@ -4915,9 +4546,10 @@ function buildUI(root) {
             f.close();
             ST.stagedWords = null;
             ST.stagedKey   = "";
+            ST.stagedComp  = null;
             ST.stagedSrtSnapshot = "";
             etSrtPath.text = p;
-            etSrtContent.text = String(content || "").replace(/^\uFEFF/, "").replace(/\r\n|\r/g, "\r\n");
+            etSrtContent.text = String(content || "").replace(/^﻿/, "").replace(/\r\n|\r/g, "\r\n");
             var parsed = updateSrtParseStatus();
             if (parsed && parsed.ok) {
                 setStatus("Loaded SRT: " + parsed.cues + " cues (" + parsed.words.length + " words). Click APPLY TO COMP.");
@@ -4928,7 +4560,6 @@ function buildUI(root) {
             return false;
         }
     }
-
     function syncSrtSummary() {
         var comp = getSelectedComp();
         var spec = getSelectedTargetSpec();
@@ -4945,18 +4576,16 @@ function buildUI(root) {
         }
         updateSrtParseStatus();
     }
-
     function buildSrtCacheKey(comp, spec, srtText) {
         var tag = spec.kind;
         if (spec.kind === "layer" && spec.layer) {
             try { tag = spec.layer.name; } catch (e) { tag = "layer"; }
         } else if (spec.kind === "batch") {
-            tag = "BATCH_" + spec.layers.length;
+            tag = "BATCH" + spec.layers.length;
         }
         var baseId = comp.name + "|" + tag;
-        return sanitizeFileKey(baseId, 28) + "_" + strHash(baseId) + "_srt_" + strHash(srtText);
+        return sanitizeFileKey(baseId, 28) + "_" + strHash(baseId) + "srt" + strHash(srtText);
     }
-
     function buildSrtFromWordsForSpec(comp, spec, rawWords, style) {
         var wordsAll = prepareWords(rawWords, {
             caps:        false,
@@ -4966,7 +4595,6 @@ function buildUI(root) {
         });
         var singleWordGrouping = (style.generationMode !== "hybrid") && (style.word.mode === "single_word");
         var cues = [];
-
         if (spec.kind === "batch" && spec.layers && spec.layers.length > 0) {
             var sortedTargets = spec.layers.slice().sort(function (a, b) { return a.index - b.index; });
             for (var bi = 0; bi < sortedTargets.length; bi++) {
@@ -5021,14 +4649,13 @@ function buildUI(root) {
         }
         return { cues: cues, srtText: buildSrtStringFromCues(cues) };
     }
-
     function stageGeneratedSrt(comp, spec, rawWords, style, cacheKey, sourceLabel) {
         var built = buildSrtFromWordsForSpec(comp, spec, rawWords, style);
         ST.cachedWords = rawWords;
         ST.cachedKey   = cacheKey;
         ST.stagedWords = rawWords;
         ST.stagedKey   = cacheKey;
-
+        ST.stagedComp  = comp;
         etSrtPath.text    = "";
         etSrtContent.text = built.srtText ? built.srtText.replace(/\n/g, "\r\n") : "";
         ST.stagedSrtSnapshot = trimStr(etSrtContent.text);
@@ -5036,12 +4663,10 @@ function buildUI(root) {
         if (ddSrtCueMode.items.length > 0) { ddSrtCueMode.selection = ddSrtCueMode.items[0]; }
         updateSrtParseStatus();
         switchSourceMode("srt");
-
         setProgress(100);
         setStatus("SRT ready (" + built.cues.length + " cues) - press APPLY TO COMP.", THEME.ok);
         txLog.text = "SRT generated from " + (sourceLabel || "speech") + " (" + built.cues.length + " cues, " + rawWords.length + " words).\nReview/edit or Export SRT, adjust Style if needed, then press APPLY TO COMP.";
     }
-
     function applyCaptionsToComp() {
         if (ST.comps.length === 0) { syncProjectComps(true); }
         var comp = getSelectedComp();
@@ -5054,13 +4679,12 @@ function buildUI(root) {
             alert("Batch mode needs 1 or more layers selected in the Timeline.\nSelect your pre-comp/video layers and click Sync.");
             return false;
         }
-
         var useStagedWhisper = Boolean(
             ST.stagedWords && ST.stagedWords.length > 0 &&
             ST.stagedSrtSnapshot &&
+            ST.stagedComp === comp &&
             trimStr(etSrtContent.text) === ST.stagedSrtSnapshot
         );
-
         if (useStagedWhisper) {
             var style = readCurrentStyle();
             txLog.text = "";
@@ -5084,10 +4708,8 @@ function buildUI(root) {
                 return false;
             }
         }
-
         return generateCaptionsFromSrt();
     }
-
     function generateCaptionsFromSrt() {
         if (ST.comps.length === 0) { syncProjectComps(true); }
         var comp = getSelectedComp();
@@ -5100,7 +4722,6 @@ function buildUI(root) {
             alert("Batch mode needs 1 or more layers selected in the Timeline.\nSelect your layers and click Sync or Generate.");
             return false;
         }
-
         var srtTxt = String(etSrtContent.text || "");
         if (!trimStr(srtTxt) && trimStr(etSrtPath.text)) {
             loadSrtFilePath(etSrtPath.text);
@@ -5113,19 +4734,16 @@ function buildUI(root) {
             updateSrtParseStatus();
             return false;
         }
-
         var words = parsed.words;
         if (chkSrtApplyDict.value) {
             words = applyDictToWords(words, "hinglish", ST.settings);
         }
-
         var keepCueLines = !ddSrtCueMode.selection || (ddSrtCueMode.selection.index === 0);
         var style = readCurrentStyle();
         var srtKey = buildSrtCacheKey(comp, spec, trimStr(srtTxt));
         txLog.text = "";
         setProgress(10);
         setStatus("Creating captions from SRT (" + parsed.cues + " cues)...", THEME.warn);
-
         try {
             var count = generateForTargets(comp, spec, words, style, srtKey, function (cur, tot) {
                 setProgress(10 + Math.round((cur / tot) * 90));
@@ -5146,11 +4764,9 @@ function buildUI(root) {
             return false;
         }
     }
-
     function exportSrtFromComp() {
         var comp = getSelectedComp();
         if (!comp) { alert("Select a composition first."); return false; }
-
         var cues = collectTimelineSrtCues(comp);
         if (cues.length === 0) {
             var style = readCurrentStyle();
@@ -5178,21 +4794,17 @@ function buildUI(root) {
                 }
             }
         }
-
         if (cues.length === 0) {
             alert("No captions found to export.\nGenerate captions on the timeline (or load a cached transcript / SRT) first.");
             return false;
         }
-
         var srtBody = buildSrtStringFromCues(cues);
         if (!srtBody) {
             alert("Could not format SRT subtitles (no non-empty caption text).");
             return false;
         }
-
         var outFile = pickSrtSaveFile(sanitizeFileKey(comp.name, 40) + ".srt");
         if (!outFile) { return false; }
-
         try {
             outFile.encoding = "UTF-8";
             try { outFile.lineFeed = "Unix"; } catch (eLf) {}
@@ -5211,7 +4823,6 @@ function buildUI(root) {
             return false;
         }
     }
-
     // -------------------------------------------------------------------------
     //  EVENTS
     // -------------------------------------------------------------------------
@@ -5222,26 +4833,21 @@ function buildUI(root) {
             }
         });
     } catch (e) {}
-
     btnSync.onClick = function () {
         syncProjectComps(true);
         setStatus(ST.comps.length > 0 ? "Synced active comp & layer." : "No composition found.", ST.comps.length > 0 ? THEME.ok : THEME.warn);
     };
-
     ddComp.onChange = function () {
         populateLayers(getSelectedComp(), null);
         ST.cachedWords = null; ST.cachedKey = "";
     };
-
     ddLayer.onChange = function () {
         updateSourceSummary();
         ST.cachedWords = null; ST.cachedKey = "";
     };
-
     ddTpl.onChange = function () {
         if (ddTpl.selection) { applyTemplateToControls(ddTpl.selection.text); }
     };
-
     ddAnimStyle.onChange = function () {
         var animObj = ANIM_STYLES[ddAnimStyle.selection ? ddAnimStyle.selection.index : 0];
         if (animObj.id === "overshoot" && parseFloat(etPopScale.text) === 100) {
@@ -5250,17 +4856,14 @@ function buildUI(root) {
             etPopScale.text = "100";
         }
     };
-
     ddWordMode.onChange = function () { updateLineFieldStates(); };
     ddLang.onChange     = function () { updateSourceSummary(); };
-
     btnSafeGuide.onClick = function () {
         var comp = getSelectedComp();
         if (!comp) { alert("Select a composition first."); return; }
         var created = toggleSafeZoneGuide(comp);
         setStatus(created ? "Safe-Zone Guide added (non-rendering)." : "Safe-Zone Guide removed.");
     };
-
     btnHelp.onClick = function () {
         alert(
             "AutoCaption v" + VERSION + "\n" +
@@ -5268,7 +4871,7 @@ function buildUI(root) {
             "CAPTIONS TAB (2 Sources -> Style -> Generate SRT -> Apply)\n" +
             "1. Source: switch between [1. Layer / Speech] (pick Comp + Layer, Sync, Speech language & model) or [2. Import SRT] (Browse, Load, Clear, Sync or review/edit SRT).\n" +
             "2. Style: Template, word mode, motion, line limits, size, timing nudge and toggles.\n" +
-            "3. Actions: click GENERATE SRT to transcribe audio into editable SRT (no layers added yet), optionally edit or Export SRT, then click APPLY TO COMP to build ACAP_* layers. Re-style updates them in place; Clear removes them.\n\n" +
+            "3. Actions: click GENERATE SRT to transcribe audio into editable SRT (no layers added yet), optionally edit or Export SRT, then click APPLY TO COMP to build ACAP* layers. Re-style updates them in place; Clear removes them.\n\n" +
             "EDIT TEXT TAB\n" +
             "Select any timeline Text Layer -> Load -> edit text (Enter = new line) -> Apply & Regenerate.\n\n" +
             "SETTINGS TAB\n" +
@@ -5276,10 +4879,9 @@ function buildUI(root) {
             "The status bar at the bottom shows progress, ETA and the result on every tab. Ctrl+Z undoes 1 caption block at a time; Clear removes all."
         );
     };
-
     btnSrtBrowse.onClick = function () {
         var picked = null;
-        try { picked = File.openDialog("Select .srt subtitle file", "*.srt;*.SRT"); } catch (e) {}
+        try { picked = File.openDialog("Select .srt subtitle file", ".srt;.SRT"); } catch (e) {}
         if (picked) { loadSrtFilePath(picked.fsName || String(picked)); }
     };
     btnSrtLoad.onClick = function () {
@@ -5291,26 +4893,40 @@ function buildUI(root) {
         etSrtContent.text = "";
         ST.stagedWords = null;
         ST.stagedKey = "";
+        ST.stagedComp = null;
         ST.stagedSrtSnapshot = "";
         updateSrtParseStatus();
     };
-    etSrtContent.onChange   = function () { updateSrtParseStatus(); };
-    etSrtContent.onChanging = function () { updateSrtParseStatus(); };
+    etSrtContent.onChange = function () { updateSrtParseStatus(); };
+    // Debounce onChanging: re-parse the whole SRT at most once per typing pause
+    // instead of on every keystroke (large SRTs made typing laggy).
+    var srtParsePending = false;
+    etSrtContent.onChanging = function () {
+        if (srtParsePending) { return; }
+        srtParsePending = true;
+        try {
+            $.global.__AC_SrtParseTick = function () {
+                srtParsePending = false;
+                try { updateSrtParseStatus(); } catch (eSp) {}
+            };
+            app.scheduleTask("__AC_SrtParseTick()", 300, false);
+        } catch (eSch) {
+            srtParsePending = false;
+            updateSrtParseStatus();
+        }
+    };
     ddSrtAnchor.onChange    = function () { updateSrtParseStatus(); };
     btnSrtSync.onClick = function () {
         syncProjectComps(true);
         syncSrtSummary();
         setStatus(ST.comps.length > 0 ? "Synced active comp & layer." : "No composition found.", ST.comps.length > 0 ? THEME.ok : THEME.warn);
     };
-
     btnDefSafePos.onClick = function () {
         etDefPosY.text = "0.78";
     };
-
     btnEditLoad.onClick  = function () { loadSelectedLayerIntoEditor(); };
     btnEditApply.onClick = function () { applyLayerEditorChanges(); };
     btnEditBack.onClick  = function () { switchScreen("captions"); };
-
     ddEditColor.onChange = function () {
         if (!ddEditColor.selection) { return; }
         var pCol = EDIT_COLOR_PRESETS[ddEditColor.selection.index];
@@ -5326,7 +4942,6 @@ function buildUI(root) {
             updateEditSwatchColor(pCol.hex);
         }
     };
-
     etEditColorHex.onChange = function () {
         var norm = normalizeHexColor(etEditColorHex.text, (ST.editLayer && ST.editLayer.origHex) ? ST.editLayer.origHex : "#FFFFFF");
         etEditColorHex.text = norm;
@@ -5334,7 +4949,6 @@ function buildUI(root) {
         ST.editColorDirty = true;
         syncEditColorDropdownForHex(norm);
     };
-
     btnEditPickColor.onClick = function () {
         pickHexInto(etEditColorHex, function (hex) {
             ST.editColorDirty = true;
@@ -5344,7 +4958,6 @@ function buildUI(root) {
     };
     btnBackCaptions.onClick = function () { switchScreen("captions"); };
     btnRunPreflight.onClick = function () { refreshPreflightUI(true); };
-
     ddDefKaraoke.onChange = function () {
         if (!ddDefKaraoke.selection) { return; }
         var preset = KARAOKE_COLOR_PRESETS[ddDefKaraoke.selection.index];
@@ -5353,27 +4966,22 @@ function buildUI(root) {
             updateSwatchColor(preset.hex);
         }
     };
-
     etDefKaraokeHex.onChange = function () {
         var norm = normalizeHexColor(etDefKaraokeHex.text, ST.settings.karaokeHex);
         etDefKaraokeHex.text = norm;
         updateSwatchColor(norm);
     };
-
     btnPickColor.onClick = function () {
         pickHexInto(etDefKaraokeHex, function (hex) {
             ddDefKaraoke.selection = ddDefKaraoke.items[KARAOKE_COLOR_PRESETS.length - 1];
             updateSwatchColor(hex);
         });
     };
-
     btnPickStroke.onClick   = function () { pickHexInto(etDefStrokeHex, null); };
     ddDefHindiFont.onChange = function () { updateHindiFontWarning(); };
     ddDefLang.onChange      = function () { updateHindiFontWarning(); };
     ddDefModel.onChange     = function () { refreshPreflightUI(false); };
-
     btnManageDict.onClick = function () { openDictManagerDialog(); };
-
     btnQuickAddDict.onClick = function () {
         var wk = trimStr(etQuickWrong.text).toLowerCase();
         var rv = trimStr(etQuickRight.text);
@@ -5400,14 +5008,12 @@ function buildUI(root) {
             setFg(lblSettingsStatus, THEME.err);
         }
     };
-
     btnOpenDict.onClick = function () {
         var dp = getActiveDictPath(ST.settings);
         var df = new File(dp);
         if (!df.exists) { alert("Dictionary file not found:\n" + dp); return; }
         try { df.execute(); } catch (e) { alert("Edit this file manually:\n" + dp); }
     };
-
     btnSaveSettings.onClick = function () {
         var defFontIdx   = ddDefFont.selection ? ddDefFont.selection.index : 0;
         var defFontPs    = (defFontIdx > 0 && ST.fonts[defFontIdx - 1]) ? ST.fonts[defFontIdx - 1].psName : "";
@@ -5423,7 +5029,6 @@ function buildUI(root) {
         var defModStr    = MODEL_NAMES[ddDefModel.selection ? ddDefModel.selection.index : 3];
         var genModeObj   = GENERATION_MODES[ddDefGenMode.selection ? ddDefGenMode.selection.index : 0];
         var hybInObj     = HYBRID_INPOINT_MODES[ddDefHybridInPt.selection ? ddDefHybridInPt.selection.index : 0];
-
         ST.settings = {
             defaultFontPs:     defFontPs,
             hindiFontPs:       hindiFontPs,
@@ -5446,20 +5051,20 @@ function buildUI(root) {
             extraPrompt:       trimStr(etDefPrompt.text),
             dictPath:          getActiveDictPath(ST.settings)
         };
+        ST.fontMemo = {};   // font defaults may have changed
         var ok = saveUserSettings(ST.settings);
         syncSettingsToSettingsUI();
         selectDropdownByLangAndModel(ST.settings.defaultLang, ST.settings.defaultModel);
         applyTemplateToControls(ddTpl.selection ? ddTpl.selection.text : STYLE_KEYS[0]);
         updateLineFieldStates();
         updateSourceSummary();
-
         lblSettingsStatus.text = ok ? "Saved defaults! Applied to Captions tab." : "Applied in memory (could not write disk file).";
         setFg(lblSettingsStatus, ok ? THEME.ok : THEME.warn);
         setStatus(ok ? "Defaults saved." : "Defaults applied (not saved to disk).", ok ? THEME.ok : THEME.warn);
     };
-
     btnResetSettings.onClick = function () {
         ST.settings = getDefaultUserSettings();
+        ST.fontMemo = {};
         saveUserSettings(ST.settings);
         syncSettingsToSettingsUI();
         selectDropdownByLangAndModel(ST.settings.defaultLang, ST.settings.defaultModel);
@@ -5468,14 +5073,12 @@ function buildUI(root) {
         setFg(lblSettingsStatus, THEME.dim);
         setStatus("Settings reset to factory defaults.", THEME.warn);
     };
-
     btnCancel.onClick = function () {
         cancelActiveTranscription();
         setBusy(false);
         setProgress(0);
         setStatus("Cancelled (stopped Python).", THEME.warn);
     };
-
     btnClear.onClick = function () {
         var comp = getSelectedComp();
         if (!comp) { alert("Select a composition first."); return; }
@@ -5483,11 +5086,9 @@ function buildUI(root) {
         setStatus("Cleared " + removed + " caption layer(s).");
         setProgress(0);
     };
-
     btnExportSrt.onClick = function () {
         exportSrtFromComp();
     };
-
     btnRestyle.onClick = function () {
         var comp = getSelectedComp();
         if (!comp) { alert("Select a composition first."); return; }
@@ -5505,7 +5106,7 @@ function buildUI(root) {
         }
         var ctx = getActiveCacheContext();
         if (!ctx || !ctx.words) {
-            alert("No existing ACAP_* caption layers or cached transcription found.\nClick GENERATE SRT first.");
+            alert("No existing ACAP** caption layers or cached transcription found.\nClick GENERATE SRT first.");
             return;
         }
         if (ctx.spec.kind === "batch" && ctx.spec.layers.length === 0) {
@@ -5519,11 +5120,9 @@ function buildUI(root) {
         setStatus("Re-styled " + count + " caption layer(s).");
         txLog.text = "Created " + count + " styled layers cleanly (" + style.name + "). Use Clear to remove all.";
     };
-
     btnApply.onClick = function () {
         applyCaptionsToComp();
     };
-
     btnGenerate.onClick = function () {
         if (ST.comps.length === 0) { syncProjectComps(true); }
         var ctx = getActiveCacheContext();
@@ -5535,22 +5134,18 @@ function buildUI(root) {
             alert("Batch mode needs 1 or more layers selected in the Timeline.\nSelect your pre-comp/video layers and click Sync or Generate SRT.");
             return;
         }
-
         var style = readCurrentStyle();
         txLog.text = "";
         setProgress(4);
-
         if (chkCache.value && ctx.words) {
             ST.cachedWords = ctx.words; ST.cachedKey = ctx.cacheKey; ST.cachedPath = ctx.cachePath;
             stageGeneratedSrt(ctx.comp, ctx.spec, ctx.words, style, ctx.cacheKey, "cache");
             return;
         }
-
         var workDir = getWorkDir();
         setBusy(true);
         setStatus("Preparing audio...", THEME.warn);
         txLog.text = "Comp: " + ctx.comp.name + " | Mode: " + ctx.spec.kind + "\nLang: " + ctx.langObj.label;
-
         var audioSpec = resolveAudioJobInput(ctx.comp, ctx.spec, workDir);
         if (!audioSpec.ok) {
             setBusy(false); setProgress(0);
@@ -5559,11 +5154,9 @@ function buildUI(root) {
             alert(audioSpec.err);
             return;
         }
-
         setProgress(10);
         setStatus("Generating SRT (" + ctx.langObj.code + ")...", THEME.warn);
         txLog.text += "\nAudio: " + audioSpec.modeLabel;
-
         launchAsyncTranscription({
             input:         audioSpec.inputPath,
             model:         ctx.modelName,
@@ -5602,12 +5195,10 @@ function buildUI(root) {
             }
         });
     };
-
     // -------------------------------------------------------------------------
     //  INIT
     // -------------------------------------------------------------------------
     w.onResizing = w.onResize = function () { this.layout.resize(); };
-
     syncProjectComps(true);
     syncSettingsToSettingsUI();
     selectDropdownByLangAndModel(ST.settings.defaultLang, ST.settings.defaultModel);
@@ -5617,7 +5208,6 @@ function buildUI(root) {
     switchScreen("captions");
     setProgress(0);
     setStatus("Ready.");
-
     function scheduleBarProbe(delayMs) {
         try {
             $.global.__AC_BarProbe = function () {
@@ -5628,7 +5218,6 @@ function buildUI(root) {
             app.scheduleTask("__AC_BarProbe()", delayMs, false);
         } catch (e) {}
     }
-
     if (!isPanel) {
         w.center();
         w.show();
@@ -5639,7 +5228,5 @@ function buildUI(root) {
     scheduleBarProbe(2500);
     return w;
 }
-
 buildUI(thisObj);
-
 }(this));
