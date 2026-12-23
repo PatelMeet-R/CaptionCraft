@@ -689,7 +689,7 @@ def _transcribe_inner(
                     clean = devanagari_to_hinglish(clean)
                     clean = _apply_dict_word(clean, replacements, allow_latin_target=True)
                 else:
-                    clean = _apply_dict_word(clean, replacements, allow_latin_target=False)
+                    clean = _apply_dict_word(clean, replacements, allow_latin_target=(lang_mode == "en"))
                 if strip_punct:
                     clean = strip_edge_punctuation(clean)
                 if not clean:
@@ -705,6 +705,9 @@ def _transcribe_inner(
     try:
         words, info = _run_model(device, compute_type)
     except Exception as cuda_err:
+        if cancel_file and os.path.isfile(cancel_file):
+            write_progress(progress_file, 0, "Cancelled by user.")
+            raise
         if device == "cuda":
             print(f"[WARN] CUDA execution failed ({cuda_err}); retrying on CPU (int8)...")
             write_progress(progress_file, 15, "CUDA unavailable, switching to CPU...")
@@ -745,8 +748,10 @@ def _transcribe_inner(
         "words": words,
     }
 
-    with open(output_path, "w", encoding="utf-8") as f:
+    tmp_output = output_path + ".tmp"
+    with open(tmp_output, "w", encoding="utf-8") as f:
         json.dump(output, f, ensure_ascii=False, indent=2)
+    os.replace(tmp_output, output_path)
 
     write_progress(progress_file, 100, f"Ready: {len(words)} words")
     print(f"[5/5] JSON saved             : {output_path}")

@@ -1,7 +1,7 @@
 # Reverse Engineering Analysis: Why Capkit Is a Better Caption Extension Than Our Script
 
 **Target Analyzed:** `D:\Download\New folder (2)\Capkit` (**Capkit v1.6.0** — Bundle ID `ai.smallest.pulse.captions`)  
-**Comparison Baseline:** `d:\caption project\ae-scripts\ScriptUI Panels\AutoCaption_Panel.jsx` (**AutoCaption v4.3.0**) + `d:\caption project\tools\transcribe.py`
+**Comparison Baseline:** `d:\caption project\ae-scripts\ScriptUI Panels\AutoCaption_Panel.jsx` (**AutoCaption v5.0.1**) + `d:\caption project\tools\transcribe.py`
 
 ---
 

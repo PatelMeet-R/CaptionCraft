@@ -1,0 +1,54 @@
+﻿{
+    "skills":  {
+                   "codenavi":  {
+                                    "commit":  "790fa0e270b08398d381de1d759c1883d7daf810",
+                                    "computedHash":  "bd1c97d98c6592d883d36b978b29c3747e5f573db43ad299866668755ba45129",
+                                    "skillPath":  "packages/skills-catalog/skills/(development)/codenavi/SKILL.md",
+                                    "source":  "tech-leads-club/agent-skills",
+                                    "sourceType":  "github"
+                                },
+                   "coding-guidelines":  {
+                                             "commit":  "790fa0e270b08398d381de1d759c1883d7daf810",
+                                             "computedHash":  "28a414c715d3c41aae28a25e2f109813ec3f246f76b5567c1e7d6a128cd289ff",
+                                             "skillPath":  "packages/skills-catalog/skills/(development)/coding-guidelines/SKILL.md",
+                                             "source":  "tech-leads-club/agent-skills",
+                                             "sourceType":  "github"
+                                         },
+                   "frontend-blueprint":  {
+                                              "commit":  "790fa0e270b08398d381de1d759c1883d7daf810",
+                                              "computedHash":  "66d74c2afcd9ea02ed5e36ddb59fc63a911f063b6d05b5e1792c03a0c9153c0d",
+                                              "skillPath":  "packages/skills-catalog/skills/(architecture)/frontend-blueprint/SKILL.md",
+                                              "source":  "tech-leads-club/agent-skills",
+                                              "sourceType":  "github"
+                                          },
+                   "modular-design-principles":  {
+                                                     "commit":  "790fa0e270b08398d381de1d759c1883d7daf810",
+                                                     "computedHash":  "98dc0f83d211d389cf54b85499ba38fd54665935a99a66e1aef0edabd2d8785f",
+                                                     "skillPath":  "packages/skills-catalog/skills/(architecture)/modular-design-principles/SKILL.md",
+                                                     "source":  "tech-leads-club/agent-skills",
+                                                     "sourceType":  "github"
+                                                 },
+                   "security-best-practices":  {
+                                                   "commit":  "790fa0e270b08398d381de1d759c1883d7daf810",
+                                                   "computedHash":  "6fec09f7e43bb297ad6097e13469e85aa5b5d671a839b4f7e7871ef8eaa76c4e",
+                                                   "skillPath":  "packages/skills-catalog/skills/(security)/security-best-practices/SKILL.md",
+                                                   "source":  "tech-leads-club/agent-skills",
+                                                   "sourceType":  "github"
+                                               },
+                   "the-fool":  {
+                                    "commit":  "790fa0e270b08398d381de1d759c1883d7daf810",
+                                    "computedHash":  "4468f89ea05bfdea7a9346bebae5358bcf80ff4a51e6f59195b7312186fe0718",
+                                    "skillPath":  "packages/skills-catalog/skills/(decision-making)/the-fool/SKILL.md",
+                                    "source":  "tech-leads-club/agent-skills",
+                                    "sourceType":  "github"
+                                },
+                   "the-judge":  {
+                                     "commit":  "790fa0e270b08398d381de1d759c1883d7daf810",
+                                     "computedHash":  "05526209052f6592ad98476e8f59e9ffa2a24e803e10a90ceac659476b509403",
+                                     "skillPath":  "packages/skills-catalog/skills/(quality)/the-judge/SKILL.md",
+                                     "source":  "tech-leads-club/agent-skills",
+                                     "sourceType":  "github"
+                                 }
+               },
+    "version":  2
+}

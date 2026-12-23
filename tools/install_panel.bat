@@ -1,8 +1,8 @@
 @echo off
-title AutoCaption v4.3.0 Installer
+title AutoCaption v5.0.1 Installer
 echo.
 echo ========================================================
-echo   AutoCaption Panel v4.3.0 - After Effects Installer
+echo   AutoCaption Panel v5.0.1 - After Effects Installer
 echo ========================================================
 echo.
 
@@ -23,7 +23,7 @@ if not exist "%SRC%" (
     exit /b 1
 )
 
-echo Copying v4.3.0 to After Effects 2024...
+echo Copying v5.0.1 to After Effects 2024...
 copy /Y "%SRC%" "%DST%"
 
 if %ERRORLEVEL%==0 (
@@ -31,12 +31,12 @@ if %ERRORLEVEL%==0 (
     echo Verifying installed file...
     fc /B "%SRC%" "%DST%" >nul
     if %ERRORLEVEL%==0 (
-        echo [SUCCESS] Installed AutoCaption_Panel.jsx v4.3.0 and verified exact match!
+        echo [SUCCESS] Installed AutoCaption_Panel.jsx v5.0.1 and verified exact match!
         echo.
         echo IMPORTANT:
         echo   1. Close the open AutoCaption_Panel tab in AE ^(or restart After Effects 2024^)
         echo   2. Reopen: Window -^> AutoCaption_Panel
-        echo   3. Check the panel header says: AUTO CAPTION v4.3.0
+        echo   3. Check the panel header says: AUTO CAPTION v5.0.1
     ) else (
         echo [WARNING] Copy ran but file verification did not match. Close AE and retry.
     )

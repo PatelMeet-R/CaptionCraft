@@ -1,12 +1,13 @@
 ﻿// =============================================================================
-//  AutoCaption_Panel.jsx  v4.3.0  (Dark studio UI: Captions | Edit Text | Settings)
+//  AutoCaption_Panel.jsx  v5.0.1  (Dark studio UI: Captions | Edit Text | Settings)
 //  Dockable ScriptUI Panel for After Effects 2024+
 // =============================================================================
 (function AutoCaptionPanel(thisObj) {
-var VERSION       = "4.3.0";
+var VERSION       = "5.0.1";
 var PYTHON_EXE    = "C:\\Users\\Asus\\AppData\\Local\\Programs\\Python\\Python311\\python.exe";
 var TRANSCRIBE_PY = "d:\\caption project\\tools\\transcribe.py";
 var DICT_JSON     = "d:\\caption project\\tools\\hinglish_dict.json";
+var DEFAULT_FFX_DIR = "d:\\caption project\\presets";
 // -----------------------------------------------------------------------------
 //  ES3 HELPERS (ExtendScript has no String.trim, Array.indexOf, Array.isArray)
 // -----------------------------------------------------------------------------
@@ -198,6 +199,15 @@ var JSON_AC = (function () {
 // -----------------------------------------------------------------------------
 //  STYLE TEMPLATES
 // -----------------------------------------------------------------------------
+var DEFAULT_PALETTE_HEX = [
+    "#FFD700", // Yellow
+    "#FFFFFF", // White
+    "#39FF14", // Neon Green
+    "#00FFFF", // Cyan
+    "#FF4040", // Red
+    "#FF00FF", // Magenta
+    "#FF8C00"  // Orange
+];
 var PALETTE = [
     [1.000, 0.843, 0.000], // Yellow
     [1.000, 1.000, 1.000], // White
@@ -207,6 +217,13 @@ var PALETTE = [
     [1.000, 0.000, 1.000], // Magenta
     [1.000, 0.549, 0.000]  // Orange
 ];
+var CAPTION_TIMING = {
+    LEAD_IN:      0.08, // open caption 80ms early when Smooth Timing is enabled
+    TAIL_PAD:     0.15, // slight linger after final word
+    MAX_GAP_FILL: 0.60, // bridge short silent gaps to prevent blinking
+    MIN_DUR:      0.30  // minimum readable duration
+};
+var _rectFitCache = {};
 var STYLE_KEYS = [
     "Shivam Style (Multi-Color)",
     "Karaoke Highlight",
@@ -521,7 +538,7 @@ var HYBRID_INPOINT_MODES = [
     { label: "Group Start (All Visible)",    id: "group" }
 ];
 var DEFAULT_SIZE = 140;
-var DEFAULT_POS_Y = 0.90;
+var DEFAULT_POS_Y = 0.78;
 var DEFAULT_WORD_GAP = 1.2;
 function getDefaultUserSettings() {
     return {
@@ -542,10 +559,157 @@ function getDefaultUserSettings() {
         neverRepeatColor:  true,
         stripPunct:        true,
         resAwareScaling:   true,
+        smoothTiming:      false,
         karaokeHex:        "#FFD700",
+        paletteHex:        DEFAULT_PALETTE_HEX.slice(),
+        customMotions:     [],
+        motionOverrides:   {},
         extraPrompt:       "",
-        dictPath:          DICT_JSON
+        pythonExe:         PYTHON_EXE,
+        transcribePy:      TRANSCRIBE_PY,
+        dictPath:          DICT_JSON,
+        ffxFolder:         DEFAULT_FFX_DIR
     };
+}
+function syncPaletteFromSettings(paletteHexArr) {
+    var src = (isArr(paletteHexArr) && paletteHexArr.length >= 7) ? paletteHexArr : DEFAULT_PALETTE_HEX;
+    for (var i = 0; i < 7; i++) {
+        PALETTE[i] = hexToRgbNorm(normalizeHexColor(src[i], DEFAULT_PALETTE_HEX[i]));
+    }
+}
+function isBuiltInMotion(id) {
+    return Object.prototype.hasOwnProperty.call(ANIM_DEFS, id);
+}
+function getCustomMotionIndex(settingsObj, id) {
+    var list = (settingsObj && isArr(settingsObj.customMotions)) ? settingsObj.customMotions : [];
+    for (var i = 0; i < list.length; i++) {
+        if (list[i] && list[i].id === id) { return i; }
+    }
+    return -1;
+}
+function sanitizeMotionObject(raw, fallbackId, fallbackLabel) {
+    if (!raw || typeof raw !== "object") { return null; }
+    var mId = trimStr(raw.id || fallbackId || "");
+    if (!mId) { return null; }
+    var label = trimStr(raw.label || fallbackLabel || mId);
+    var ease = trimStr(raw.ease || "ease").toLowerCase();
+    if (ease !== "linear" && ease !== "hold" && ease !== "ease") { ease = "ease"; }
+    function pairNum(val, defA, defB) {
+        if (isArr(val) && val.length >= 2) {
+            var a = Number(val[0]), b = Number(val[1]);
+            return [isNaN(a) ? defA : a, isNaN(b) ? defB : b];
+        }
+        return [defA, defB];
+    }
+    function numVal(v, d) {
+        var n = Number(v);
+        return isNaN(n) ? d : n;
+    }
+    return {
+        custom:     true,
+        id:         mId,
+        label:      label,
+        startF:     Math.round(numVal(raw.startF, 0)),
+        durF:       Math.max(1, Math.round(numVal(raw.durF, 6))),
+        ease:       ease,
+        fade:       (raw.fade !== undefined) ? Boolean(raw.fade) : true,
+        opStart:    Math.max(0, Math.min(100, numVal(raw.opStart, 0))),
+        opEnd:      Math.max(0, Math.min(100, numVal(raw.opEnd, 100))),
+        posStart:   pairNum(raw.posStart, 0, 0),
+        posEnd:     pairNum(raw.posEnd, 0, 0),
+        scaleStart: pairNum(raw.scaleStart, 100, 100),
+        scaleEnd:   pairNum(raw.scaleEnd, 100, 100),
+        rotStart:   numVal(raw.rotStart, 0),
+        rotEnd:     numVal(raw.rotEnd, 0),
+        skewStart:  numVal(raw.skewStart, 0),
+        skewEnd:    numVal(raw.skewEnd, 0),
+        trackStart: numVal(raw.trackStart, 0),
+        trackEnd:   numVal(raw.trackEnd, 0)
+    };
+}
+function serializeMotionForSave(m) {
+    var s = sanitizeMotionObject(m, m.id, m.label);
+    if (!s) { return null; }
+    return {
+        id:         s.id,
+        label:      s.label,
+        startF:     s.startF,
+        durF:       s.durF,
+        ease:       s.ease,
+        fade:       s.fade,
+        opStart:    s.opStart,
+        opEnd:      s.opEnd,
+        posStart:   [s.posStart[0], s.posStart[1]],
+        posEnd:     [s.posEnd[0], s.posEnd[1]],
+        scaleStart: [s.scaleStart[0], s.scaleStart[1]],
+        scaleEnd:   [s.scaleEnd[0], s.scaleEnd[1]],
+        rotStart:   s.rotStart,
+        rotEnd:     s.rotEnd,
+        skewStart:  s.skewStart,
+        skewEnd:    s.skewEnd,
+        trackStart: s.trackStart,
+        trackEnd:   s.trackEnd
+    };
+}
+function builtInMotionToEditable(animId) {
+    var def = ANIM_DEFS[animId] || ANIM_DEFS.steady;
+    var pS = (def.pos && def.pos.length > 0) ? [def.pos[0][0], def.pos[0][1]] : [0, 0];
+    var pE = (def.pos && def.pos.length > 1) ? [def.pos[def.pos.length - 1][0], def.pos[def.pos.length - 1][1]] : [0, 0];
+    var sS = (def.scale && def.scale.length > 0) ? [def.scale[0][0], def.scale[0][1]] : [100, 100];
+    var sE = (def.scale && def.scale.length > 1) ? [def.scale[def.scale.length - 1][0], def.scale[def.scale.length - 1][1]] : [100, 100];
+    var rS = (def.rot && def.rot.length > 0) ? def.rot[0] : 0;
+    var rE = (def.rot && def.rot.length > 1) ? def.rot[def.rot.length - 1] : 0;
+    var skS = (def.skew && def.skew.length > 0) ? def.skew[0] : 0;
+    var skE = (def.skew && def.skew.length > 1) ? def.skew[def.skew.length - 1] : 0;
+    var trS = (def.track && def.track.length > 0) ? def.track[0] : 0;
+    var trE = (def.track && def.track.length > 1) ? def.track[def.track.length - 1] : 0;
+    return {
+        custom:     true,
+        id:         animId,
+        label:      def.label || animId,
+        startF:     0,
+        durF:       (def.fadeF && def.fadeF > 0) ? def.fadeF : 6,
+        ease:       "ease",
+        fade:       Boolean(def.fade),
+        opStart:    def.fade ? 0 : 100,
+        opEnd:      100,
+        posStart:   pS,
+        posEnd:     pE,
+        scaleStart: sS,
+        scaleEnd:   sE,
+        rotStart:   rS,
+        rotEnd:     rE,
+        skewStart:  skS,
+        skewEnd:    skE,
+        trackStart: trS,
+        trackEnd:   trE
+    };
+}
+function getEffectiveMotionDef(animId, settingsObj) {
+    var cIdx = getCustomMotionIndex(settingsObj, animId);
+    if (cIdx >= 0) {
+        var cm = sanitizeMotionObject(settingsObj.customMotions[cIdx], animId, "");
+        if (cm) { return cm; }
+    }
+    if (settingsObj && settingsObj.motionOverrides && Object.prototype.hasOwnProperty.call(settingsObj.motionOverrides, animId)) {
+        var ov = sanitizeMotionObject(settingsObj.motionOverrides[animId], animId, (ANIM_DEFS[animId] ? ANIM_DEFS[animId].label : animId));
+        if (ov) { return ov; }
+    }
+    return ANIM_DEFS[animId] || ANIM_DEFS.steady;
+}
+function getMotionDropdownItems(settingsObj) {
+    var list = ANIM_STYLES.slice();
+    var customs = (settingsObj && isArr(settingsObj.customMotions)) ? settingsObj.customMotions : [];
+    for (var i = 0; i < customs.length; i++) {
+        if (customs[i] && customs[i].id && !isBuiltInMotion(customs[i].id)) {
+            list.push({ id: customs[i].id, label: customs[i].label || customs[i].id });
+        }
+    }
+    return list;
+}
+function slugMotionId(label) {
+    var base = trimStr(label).toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+    return base || ("custom_motion_" + new Date().getTime());
 }
 function normalizeHexColor(hex, fallback) {
     var clean = trimStr(hex).replace(/^#/, "").toUpperCase();
@@ -615,12 +779,41 @@ function loadUserSettings() {
                 if (typeof parsed.neverRepeatColor === "boolean")  { def.neverRepeatColor  = parsed.neverRepeatColor; }
                 if (typeof parsed.stripPunct === "boolean")        { def.stripPunct        = parsed.stripPunct; }
                 if (typeof parsed.resAwareScaling === "boolean")   { def.resAwareScaling   = parsed.resAwareScaling; }
+                if (typeof parsed.smoothTiming === "boolean")      { def.smoothTiming      = parsed.smoothTiming; }
                 if (typeof parsed.karaokeHex === "string")         { def.karaokeHex        = normalizeHexColor(parsed.karaokeHex, "#FFD700"); }
                 if (typeof parsed.strokeHex === "string")          { def.strokeHex         = normalizeHexColor(parsed.strokeHex, "#000000"); }
+                if (isArr(parsed.paletteHex) && parsed.paletteHex.length >= 7) {
+                    var cleanPal = [];
+                    for (var pi = 0; pi < 7; pi++) { cleanPal.push(normalizeHexColor(parsed.paletteHex[pi], DEFAULT_PALETTE_HEX[pi])); }
+                    def.paletteHex = cleanPal;
+                }
+                if (isArr(parsed.customMotions)) {
+                    var cleanMotions = [];
+                    for (var cmi = 0; cmi < parsed.customMotions.length; cmi++) {
+                        var sm = sanitizeMotionObject(parsed.customMotions[cmi], "", "");
+                        if (sm && !isBuiltInMotion(sm.id)) { cleanMotions.push(serializeMotionForSave(sm)); }
+                    }
+                    def.customMotions = cleanMotions;
+                }
+                if (parsed.motionOverrides && typeof parsed.motionOverrides === "object" && !isArr(parsed.motionOverrides)) {
+                    var cleanMo = {};
+                    for (var moKey in parsed.motionOverrides) {
+                        if (!Object.prototype.hasOwnProperty.call(parsed.motionOverrides, moKey)) { continue; }
+                        if (isBuiltInMotion(moKey)) {
+                            var smo = sanitizeMotionObject(parsed.motionOverrides[moKey], moKey, ANIM_DEFS[moKey].label);
+                            if (smo) { cleanMo[moKey] = serializeMotionForSave(smo); }
+                        }
+                    }
+                    def.motionOverrides = cleanMo;
+                }
+                if (typeof parsed.pythonExe === "string" && trimStr(parsed.pythonExe)) { def.pythonExe = trimStr(parsed.pythonExe); }
+                if (typeof parsed.transcribePy === "string" && trimStr(parsed.transcribePy)) { def.transcribePy = trimStr(parsed.transcribePy); }
                 if (typeof parsed.dictPath === "string" && trimStr(parsed.dictPath)) { def.dictPath = trimStr(parsed.dictPath); }
+                if (typeof parsed.ffxFolder === "string" && trimStr(parsed.ffxFolder)) { def.ffxFolder = trimStr(parsed.ffxFolder); }
             }
         }
     } catch (e) {}
+    syncPaletteFromSettings(def.paletteHex);
     return def;
 }
 function saveUserSettings(settingsObj) {
@@ -635,9 +828,118 @@ function saveUserSettings(settingsObj) {
     } catch (e) {}
     return false;
 }
+function getActivePythonExe(settingsObj) {
+    var p = (settingsObj && typeof settingsObj.pythonExe === "string") ? trimStr(settingsObj.pythonExe) : "";
+    return p || PYTHON_EXE;
+}
+function getActiveTranscribePy(settingsObj) {
+    var p = (settingsObj && typeof settingsObj.transcribePy === "string") ? trimStr(settingsObj.transcribePy) : "";
+    return p || TRANSCRIBE_PY;
+}
+function formatPythonFoundLabel(pyPath) {
+    var p = String(pyPath || "");
+    var m = p.match(/(Python\d+)/i);
+    if (m) { return "Python: Found (" + m[1] + ")"; }
+    var fn = (new File(p)).name || "python.exe";
+    return "Python: Found (" + fn + ")";
+}
+function autoDetectPythonExe() {
+    var candidates = [];
+    var localApp = "";
+    try { localApp = $.getenv("LOCALAPPDATA") || ""; } catch (e0) {}
+    if (localApp) {
+        candidates.push(localApp + "\\Programs\\Python\\Python311\\python.exe");
+        candidates.push(localApp + "\\Programs\\Python\\Python312\\python.exe");
+        candidates.push(localApp + "\\Programs\\Python\\Python310\\python.exe");
+    }
+    candidates.push("C:\\Python311\\python.exe");
+    candidates.push("C:\\Python312\\python.exe");
+    candidates.push("C:\\Python310\\python.exe");
+    candidates.push(PYTHON_EXE);
+    for (var i = 0; i < candidates.length; i++) {
+        try { if ((new File(candidates[i])).exists) { return candidates[i]; } } catch (e1) {}
+    }
+    try {
+        var found = trimStr(system.callSystem('cmd.exe /c where python 2>nul')).split(/\r\n|\r|\n/)[0];
+        if (found && (new File(found)).exists) { return found; }
+    } catch (e2) {}
+    return "";
+}
 function getActiveDictPath(settingsObj) {
     var p = (settingsObj && typeof settingsObj.dictPath === "string") ? trimStr(settingsObj.dictPath) : "";
     return p || DICT_JSON;
+}
+function getActiveFfxFolder(settingsObj) {
+    var p = (settingsObj && typeof settingsObj.ffxFolder === "string") ? trimStr(settingsObj.ffxFolder) : "";
+    return p || DEFAULT_FFX_DIR;
+}
+function scanFfxPresets(folderPath) {
+    var out = [];
+    var fp = trimStr(folderPath) || DEFAULT_FFX_DIR;
+    try {
+        var dir = new Folder(fp);
+        if (!dir.exists) { return out; }
+        var files = dir.getFiles();
+        for (var i = 0; i < files.length; i++) {
+            var it = files[i];
+            if (!it || !it.name) { continue; }
+            if (it instanceof Folder) { continue; }
+            if (/\.ffx$/i.test(it.name)) {
+                out.push({ name: it.name.replace(/\.ffx$/i, ""), path: it.fsName || String(it) });
+            }
+        }
+        out.sort(function (a, b) {
+            var la = a.name.toLowerCase(), lb = b.name.toLowerCase();
+            if (la < lb) { return -1; }
+            if (la > lb) { return 1; }
+            return 0;
+        });
+    } catch (e) {}
+    return out;
+}
+function writeUtf8SrtFile(outFile, body) {
+    outFile.encoding = "UTF-8";
+    try { outFile.lineFeed = "Unix"; } catch (eLf) {}
+    if (!outFile.open("w")) {
+        return { ok: false, err: "Could not open destination file for writing:\n" + outFile.fsName };
+    }
+    try { outFile.write(body); } finally { outFile.close(); }
+    return { ok: true, err: "" };
+}
+function applyFfxPresetToLayer(comp, layer, ffxPath) {
+    if (!layer || !ffxPath) { return { ok: false, err: "" }; }
+    var f = new File(ffxPath);
+    if (!f.exists || typeof layer.applyPreset !== "function") {
+        return { ok: false, err: f.exists ? "Layer does not support applyPreset." : ("Preset not found: " + ffxPath) };
+    }
+    var prevTime = comp ? comp.time : 0;
+    var prevSel = [];
+    if (comp) {
+        try {
+            var curSel = comp.selectedLayers;
+            for (var si = 0; si < curSel.length; si++) { prevSel.push(curSel[si]); }
+            for (var di = 0; di < prevSel.length; di++) {
+                try { prevSel[di].selected = false; } catch (eD) {}
+            }
+        } catch (eSel) {}
+        try { comp.time = layer.inPoint; } catch (eT) {}
+    }
+    try {
+        // Layer.applyPreset targets ALL selected layers in AE (or creates a new solid if none selected)
+        layer.selected = true;
+        layer.applyPreset(f);
+        return { ok: true, err: "" };
+    } catch (e) {
+        return { ok: false, err: e.message || String(e) };
+    } finally {
+        try { layer.selected = false; } catch (eU) {}
+        if (comp) {
+            for (var ri = 0; ri < prevSel.length; ri++) {
+                try { prevSel[ri].selected = true; } catch (eRS) {}
+            }
+            try { comp.time = prevTime; } catch (eR) {}
+        }
+    }
 }
 function countDictEntries(reps) {
     var n = 0;
@@ -750,13 +1052,13 @@ function saveHinglishDict(filePath, dictData) {
         var commentStr = trimStr(dictData.comment) || "Editable Hinglish prompt hints and post-processing word fixes for transcribe.py";
         var promptStr = trimStr(dictData.initial_prompt || "");
         var topParts = [
-            "  \"comment\": " + JSON_AC.stringify(commentStr),
+            "  \"_comment\": " + JSON_AC.stringify(commentStr),
             "  \"initial_prompt\": " + JSON_AC.stringify(promptStr)
         ];
         if (dictData.extraFields && typeof dictData.extraFields === "object") {
             for (var ek in dictData.extraFields) {
                 if (!Object.prototype.hasOwnProperty.call(dictData.extraFields, ek)) { continue; }
-                if (ek === "comment" || ek === "initial_prompt" || ek === "replacements") { continue; }
+                if (ek === "_comment" || ek === "initial_prompt" || ek === "replacements") { continue; }
                 topParts.push("  " + JSON_AC.stringify(ek) + ": " + JSON_AC.stringify(dictData.extraFields[ek]));
             }
         }
@@ -778,7 +1080,7 @@ function applyDictToWords(wordsArr, langCode, settingsObj) {
     if (!wordsArr || wordsArr.length === 0) { return wordsArr; }
     var dInfo = loadHinglishDict(getActiveDictPath(settingsObj));
     if (!dInfo.ok || countDictEntries(dInfo.replacements) === 0) { return wordsArr; }
-    var allowLatin = (langCode === "hinglish");
+    var allowLatin = (langCode === "hinglish" || langCode === "en");
     var out = [];
     for (var i = 0; i < wordsArr.length; i++) {
         var w = wordsArr[i];
@@ -1196,9 +1498,27 @@ function groupLines(words, lineOpts, singleWordMode) {
             rIdx += taken;
         }
     }
+    var useSmooth = Boolean(lineOpts && lineOpts.smoothTiming);
     for (var j = 0; j < lines.length - 1; j++) {
+        if (useSmooth) {
+            lines[j].start = Math.max(0, lines[j].start - CAPTION_TIMING.LEAD_IN);
+            var gapBetween = lines[j + 1].start - lines[j].end;
+            if (gapBetween > 0 && gapBetween <= CAPTION_TIMING.MAX_GAP_FILL) {
+                lines[j].end = Math.max(lines[j].start + 0.05, lines[j + 1].start - 0.01);
+            }
+            if (lines[j].end - lines[j].start < CAPTION_TIMING.MIN_DUR) {
+                lines[j].end = lines[j].start + CAPTION_TIMING.MIN_DUR;
+            }
+        }
         if (lines[j].end > lines[j + 1].start) {
             lines[j].end = Math.max(lines[j].start + 0.05, lines[j + 1].start - 0.01);
+        }
+    }
+    if (useSmooth && lines.length > 0) {
+        var lastL = lines[lines.length - 1];
+        lastL.start = Math.max(0, lastL.start - CAPTION_TIMING.LEAD_IN);
+        if (lastL.end - lastL.start < CAPTION_TIMING.MIN_DUR) {
+            lastL.end = lastL.start + CAPTION_TIMING.MIN_DUR;
         }
     }
     return lines;
@@ -1228,7 +1548,7 @@ function cleanSrtLineText(rawLine) {
 }
 function parseSrtContent(srtText, anchorShiftSec) {
     var shift = isNaN(Number(anchorShiftSec)) ? 0 : Number(anchorShiftSec);
-    var norm = String(srtText || "").replace(/^﻿/, "").replace(/\r\n|\r/g, "\n");
+    var norm = String(srtText || "").replace(/^\uFEFF/, "").replace(/\r\n|\r/g, "\n");
     var rawLines = norm.split("\n");
     var tsRe = /^\s*(\S+)\s*-->\s*(\S+)/;
     var words = [];
@@ -1333,7 +1653,7 @@ function collectTimelineSrtCues(comp) {
     for (var i = 1; i <= comp.numLayers; i++) {
         var lyr = comp.layer(i);
         if (!lyr || !lyr.name || lyr.name.indexOf("ACAP_") !== 0) { continue; }
-        if (lyr.name === "ACAP_SAFE_GUIDE") { continue; }
+        if (lyr.name === "ACAP_SAFE_GUIDE" || lyr.name === "ACAP_PREVIEW") { continue; }
         if (lyr.name.indexOf("ACAP_GRP_") === 0) {
             grpLayers.push(lyr);
             continue;
@@ -1412,7 +1732,7 @@ function pickSrtSaveFile(defaultFileName) {
     if (!f) {
         try {
             if (typeof File.saveDialog === "function") {
-                f = File.saveDialog("Export SRT Subtitle File", ".srt;*.SRT");
+                f = File.saveDialog("Export SRT Subtitle File", "*.srt;*.SRT");
             }
         } catch (e4) {}
     }
@@ -1500,6 +1820,85 @@ function buildScaledTimes(t0, dur, fractions) {
     }
     return out;
 }
+function applyTwoKeyframes(prop, t0, t1, v0, v1, easeMode) {
+    prop.setValueAtTime(t0, v0);
+    prop.setValueAtTime(t1, v1);
+    if (easeMode === "hold") {
+        try { prop.setInterpolationTypeAtKey(1, KeyframeInterpolationType.HOLD); } catch (e0) {}
+        try { prop.setInterpolationTypeAtKey(2, KeyframeInterpolationType.HOLD); } catch (e1) {}
+    } else if (easeMode === "ease") {
+        setEasyEase(prop, 1);
+        setEasyEase(prop, 2);
+    }
+}
+function applyCustomMotionToTextProps(props, mDef, tReveal, fps, resScale, layerInPoint, hideBefore) {
+    var s = resScale || 1;
+    var t0 = Math.max(layerInPoint !== undefined ? layerInPoint : 0, tReveal + (mDef.startF / fps));
+    var t1 = Math.max(t0 + (1 / fps), t0 + (Math.max(1, mDef.durF) / fps));
+    var hasOp = Boolean(mDef.fade) || mDef.opStart !== 100 || mDef.opEnd !== 100 || hideBefore;
+    if (hasOp) {
+        var opP = props.addProperty("ADBE Text Opacity");
+        if (hideBefore) {
+            var tPre = Math.max(layerInPoint || 0, t0 - (1 / fps));
+            if (tPre < t0) {
+                opP.setValueAtTime(tPre, 0);
+                try { opP.setInterpolationTypeAtKey(1, KeyframeInterpolationType.HOLD); } catch (eH) {}
+            }
+        }
+        applyTwoKeyframes(opP, t0, t1, mDef.opStart, mDef.opEnd, mDef.ease);
+    }
+    if (mDef.posStart[0] !== mDef.posEnd[0] || mDef.posStart[1] !== mDef.posEnd[1]) {
+        var posP = props.addProperty("ADBE Text Position 3D");
+        applyTwoKeyframes(posP, t0, t1,
+            [Math.round(mDef.posStart[0] * s), Math.round(mDef.posStart[1] * s), 0],
+            [Math.round(mDef.posEnd[0] * s), Math.round(mDef.posEnd[1] * s), 0],
+            mDef.ease
+        );
+    }
+    if (mDef.scaleStart[0] !== mDef.scaleEnd[0] || mDef.scaleStart[1] !== mDef.scaleEnd[1]) {
+        var scP = props.addProperty("ADBE Text Scale 3D");
+        applyTwoKeyframes(scP, t0, t1,
+            [mDef.scaleStart[0], mDef.scaleStart[1], 100],
+            [mDef.scaleEnd[0], mDef.scaleEnd[1], 100],
+            mDef.ease
+        );
+    }
+    if (mDef.rotStart !== mDef.rotEnd) {
+        applyTwoKeyframes(props.addProperty("ADBE Text Rotation"), t0, t1, mDef.rotStart, mDef.rotEnd, mDef.ease);
+    }
+    if (mDef.skewStart !== mDef.skewEnd) {
+        applyTwoKeyframes(props.addProperty("ADBE Text Skew"), t0, t1, mDef.skewStart, mDef.skewEnd, mDef.ease);
+    }
+    if (mDef.trackStart !== mDef.trackEnd) {
+        applyTwoKeyframes(props.addProperty("ADBE Text Tracking Amount"), t0, t1, mDef.trackStart, mDef.trackEnd, mDef.ease);
+    }
+}
+function applyCustomMotionToTransform(tf, mDef, tReveal, fps, resScale) {
+    var s = resScale || 1;
+    var t0 = Math.max(0, tReveal + (mDef.startF / fps));
+    var t1 = Math.max(t0 + (1 / fps), t0 + (Math.max(1, mDef.durF) / fps));
+    if (Boolean(mDef.fade) || mDef.opStart !== 100 || mDef.opEnd !== 100) {
+        applyTwoKeyframes(tf.property("ADBE Opacity"), t0, t1, mDef.opStart, mDef.opEnd, mDef.ease);
+    }
+    if (mDef.posStart[0] !== mDef.posEnd[0] || mDef.posStart[1] !== mDef.posEnd[1]) {
+        var curPos = tf.property("ADBE Position").value;
+        applyTwoKeyframes(tf.property("ADBE Position"), t0, t1,
+            [curPos[0] + mDef.posStart[0] * s, curPos[1] + mDef.posStart[1] * s],
+            [curPos[0] + mDef.posEnd[0] * s, curPos[1] + mDef.posEnd[1] * s],
+            mDef.ease
+        );
+    }
+    if (mDef.scaleStart[0] !== mDef.scaleEnd[0] || mDef.scaleStart[1] !== mDef.scaleEnd[1]) {
+        applyTwoKeyframes(tf.property("ADBE Scale"), t0, t1,
+            [mDef.scaleStart[0], mDef.scaleStart[1]],
+            [mDef.scaleEnd[0], mDef.scaleEnd[1]],
+            mDef.ease
+        );
+    }
+    if (mDef.rotStart !== mDef.rotEnd) {
+        applyTwoKeyframes(tf.property("ADBE Rotation"), t0, t1, mDef.rotStart, mDef.rotEnd, mDef.ease);
+    }
+}
 function applyMotionSpecToProps(props, animId, t0, dur, popS, resScale) {
     var def = ANIM_DEFS[animId] || ANIM_DEFS.steady;
     var s = resScale || 1;
@@ -1545,6 +1944,19 @@ function resolveAnimDurationSec(animId, popF, fps, minF) {
 }
 function addWordRevealAnimators(anims, lineWords, ranges, wordOpts, layerInPoint, fps, forceAllFade) {
     var animStyle = wordOpts.animStyle || "steady";
+    var mDef = wordOpts.motionDef || ANIM_DEFS[animStyle] || ANIM_DEFS.steady;
+    if (mDef && mDef.custom) {
+        for (var cwi = 0; cwi < lineWords.length; cwi++) {
+            var cw = lineWords[cwi];
+            var crg = ranges[cwi];
+            var cma = anims.addProperty("ADBE Text Animator");
+            cma.name = animStyle + "_" + cwi;
+            addIndexSelector(cma, crg.c0, crg.c1);
+            var cProps = cma.property("ADBE Text Animator Properties");
+            applyCustomMotionToTextProps(cProps, mDef, cw.start, fps, wordOpts.resScale || 1, layerInPoint, (cwi > 0));
+        }
+        return;
+    }
     var def = ANIM_DEFS[animStyle] || ANIM_DEFS.steady;
     var animDur = resolveAnimDurationSec(animStyle, wordOpts.popF, fps, 2);
     var popScale = (wordOpts.popS && wordOpts.popS !== 100) ? wordOpts.popS : 120;
@@ -1642,11 +2054,20 @@ function addProgressiveColorAnimators(anims, lineWords, ranges, wordOpts, layerI
 }
 function addFullLineMotionAnimator(layer, wordOpts, fps) {
     var animStyle = wordOpts.animStyle || "steady";
+    var mDef = wordOpts.motionDef || null;
+    if (mDef && mDef.custom) {
+        var cAnims = layer.property("ADBE Text Properties").property("ADBE Text Animators");
+        var cMa = cAnims.addProperty("ADBE Text Animator");
+        cMa.name = "LineAnim_" + animStyle;
+        cMa.property("ADBE Text Selectors").addProperty("ADBE Text Selector");
+        applyCustomMotionToTextProps(cMa.property("ADBE Text Animator Properties"), mDef, layer.inPoint, fps, wordOpts.resScale || 1, layer.inPoint, false);
+        return;
+    }
     if (animStyle === "steady") { return; }
     var animDur = resolveAnimDurationSec(animStyle, wordOpts.popF, fps, 3);
     var anims = layer.property("ADBE Text Properties").property("ADBE Text Animators");
     var ma = anims.addProperty("ADBE Text Animator");
-    ma.name = "LineAnim*" + animStyle;
+    ma.name = "LineAnim_" + animStyle;
     ma.property("ADBE Text Selectors").addProperty("ADBE Text Selector");
     var props = ma.property("ADBE Text Animator Properties");
     var t0 = layer.inPoint;
@@ -1664,6 +2085,7 @@ function applyWordAnimators(layer, lineWords, ranges, wordOpts, fps, resScale) {
     var opts = {
         mode:       wordOpts.mode,
         animStyle:  wordOpts.animStyle,
+        motionDef:  wordOpts.motionDef || null,
         multiColor: wordOpts.multiColor,
         popF:       wordOpts.popF,
         popS:       wordOpts.popS,
@@ -1831,10 +2253,48 @@ function clearLayerAnimatorsAndShadow(layer) {
         }
     } catch (e) {}
 }
-function applyDocAndShadow(layer, textStr, docFillColor, style, metrics) {
+function resetCharacterPanelProps(doc) {
+    try { doc.horizontalScale = 1; } catch (e0) {}
+    try { doc.verticalScale   = 1; } catch (e1) {}
+    try { doc.tracking        = 0; } catch (e2) {}
+    try { doc.baselineShift   = 0; } catch (e3) {}
+    try { doc.fauxBold        = false; } catch (e4) {}
+    try { doc.fauxItalic      = false; } catch (e5) {}
+    try { doc.allCaps         = false; } catch (e6) {}
+    try { doc.smallCaps       = false; } catch (e7) {}
+    try { doc.autoLeading     = true; } catch (e8) {}
+}
+function fitCaptionLayerToWidth(comp, layer, textStr, baseFontSize, fontName) {
+    if (!comp || !layer || !textStr) { return; }
+    var maxW = comp.width * 0.92;
+    if (!(maxW > 0)) { return; }
+    var cacheKey = Math.round(comp.width) + "|" + String(fontName || "") + "|" + textStr + "|" + Math.round(baseFontSize);
+    var fitSize = _rectFitCache[cacheKey];
+    if (fitSize === undefined) {
+        fitSize = baseFontSize;
+        try {
+            var r = layer.sourceRectAtTime(layer.inPoint + 0.01, false);
+            if (r && typeof r.width === "number" && r.width > maxW) {
+                var scaled = Math.floor(baseFontSize * (maxW / r.width));
+                fitSize = Math.max(Math.max(18, Math.round(baseFontSize * 0.45)), scaled);
+            }
+        } catch (eR) {}
+        _rectFitCache[cacheKey] = fitSize;
+    }
+    if (fitSize < baseFontSize - 0.5) {
+        try {
+            var tdF = layer.property("ADBE Text Properties").property("ADBE Text Document");
+            var dF = tdF.value;
+            dF.fontSize = fitSize;
+            tdF.setValue(dF);
+        } catch (eSet) {}
+    }
+}
+function applyDocAndShadow(layer, textStr, docFillColor, style, metrics, compForFit) {
     var fontEntry = style.resolveFontForText ? style.resolveFontForText(textStr) : style.fontEntry;
     var tdProp = layer.property("ADBE Text Properties").property("ADBE Text Document");
     var doc = tdProp.value;
+    resetCharacterPanelProps(doc);
     doc.text = textStr;
     if (fontEntry) {
         try { if (fontEntry.fontObj) { doc.fontObject = fontEntry.fontObj; } } catch (e) {}
@@ -1861,6 +2321,9 @@ function applyDocAndShadow(layer, textStr, docFillColor, style, metrics) {
         try { doc.applyStroke = false; } catch (e) {}
     }
     tdProp.setValue(doc);
+    if (compForFit) {
+        fitCaptionLayerToWidth(compForFit, layer, textStr, metrics.fontSize, fontEntry ? fontEntry.psName : "");
+    }
     clearLayerAnimatorsAndShadow(layer);
     if (!style.plain && style.line.shadow) {
         try {
@@ -1883,11 +2346,16 @@ function applyStylingToCaptionLayer(comp, layer, ld, style, idx, updatePosition)
     clearPropKeyframes(tf.property("ADBE Scale"), [100, 100]);
     clearPropKeyframes(tf.property("ADBE Rotation"), 0);
     clearPropKeyframes(tf.property("ADBE Opacity"), 100);
-    if (!style.plain && style.word.mode === "single_word" && style.word.animStyle !== "steady") {
+    if (!style.plain && style.word.mode === "single_word") {
         try {
-            var popS = (style.word.popS && style.word.popS !== 100) ? style.word.popS : 120;
-            var dur = resolveAnimDurationSec(style.word.animStyle, style.word.popF, fps, 3);
-            applyTransformAnimFromDef(tf, style.word.animStyle, layer.inPoint, dur, popS, metrics.resScale);
+            var smDef = style.word.motionDef || null;
+            if (smDef && smDef.custom) {
+                applyCustomMotionToTransform(tf, smDef, layer.inPoint, fps, metrics.resScale);
+            } else if (style.word.animStyle !== "steady") {
+                var popS = (style.word.popS && style.word.popS !== 100) ? style.word.popS : 120;
+                var dur = resolveAnimDurationSec(style.word.animStyle, style.word.popF, fps, 3);
+                applyTransformAnimFromDef(tf, style.word.animStyle, layer.inPoint, dur, popS, metrics.resScale);
+            }
         } catch (e) {}
     }
     var docFillColor = style.word.forceColorRgb || style.word.baseColor;
@@ -1900,9 +2368,12 @@ function applyStylingToCaptionLayer(comp, layer, ld, style, idx, updatePosition)
             docFillColor = ld.words[0].color_rgb;
         }
     }
-    applyDocAndShadow(layer, layout.text, docFillColor, style, metrics);
+    applyDocAndShadow(layer, layout.text, docFillColor, style, metrics, comp);
     if (!style.plain && style.word.mode !== "single_word") {
         applyWordAnimators(layer, ld.words, layout.ranges, style.word, fps, metrics.resScale);
+    }
+    if (!style.plain && style.ffxPath) {
+        applyFfxPresetToLayer(comp, layer, style.ffxPath);
     }
     return metrics;
 }
@@ -1915,7 +2386,7 @@ function createCaptionLayer(comp, ld, style, idx, anchorTarget, prevLayer, cache
     var layer = comp.layers.addText(layout.text);
     var numStr = (idx + 1) < 10 ? ("0" + (idx + 1)) : String(idx + 1);
     var cleanPreview = layout.text.replace(/\r/g, " ").substring(0, 18);
-    layer.name = "ACAP_" + numStr + "*" + cleanPreview;
+    layer.name = "ACAP_" + numStr + "_" + cleanPreview;
     layer.label = 11;
     layer.inPoint = inF / fps;
     layer.outPoint = outF / fps;
@@ -2050,13 +2521,29 @@ function applyHybridWordAnimations(wordLyr, w, grpIn, style, metrics, fps) {
         return;
     }
     // Standard entrance animations (word_reveal / wave_word / full_line / single_word)
+    var mDefHyb = style.word.motionDef || null;
+    if (mDefHyb && mDefHyb.custom) {
+        applyCustomMotionToTransform(tf, mDefHyb, tAnim, fps, metrics.resScale);
+        if (mDefHyb.skewStart !== mDefHyb.skewEnd || mDefHyb.trackStart !== mDefHyb.trackEnd) {
+            var animsCE = wordLyr.property("ADBE Text Properties").property("ADBE Text Animators");
+            var cea = animsCE.addProperty("ADBE Text Animator");
+            cea.name = "WordAnim_" + animStyle;
+            addIndexSelector(cea, 0, len);
+            var ceaP = cea.property("ADBE Text Animator Properties");
+            var ct0 = Math.max(0, tAnim + (mDefHyb.startF / fps));
+            var ct1 = Math.max(ct0 + (1 / fps), ct0 + (Math.max(1, mDefHyb.durF) / fps));
+            if (mDefHyb.skewStart !== mDefHyb.skewEnd) { applyTwoKeyframes(ceaP.addProperty("ADBE Text Skew"), ct0, ct1, mDefHyb.skewStart, mDefHyb.skewEnd, mDefHyb.ease); }
+            if (mDefHyb.trackStart !== mDefHyb.trackEnd) { applyTwoKeyframes(ceaP.addProperty("ADBE Text Tracking Amount"), ct0, ct1, mDefHyb.trackStart, mDefHyb.trackEnd, mDefHyb.ease); }
+        }
+        return;
+    }
     var def = ANIM_DEFS[animStyle] || ANIM_DEFS.steady;
     if (animStyle !== "steady") {
         applyTransformAnimFromDef(tf, animStyle, tAnim, dur, popS, metrics.resScale);
         if (def.skew || def.track) {
             var animsExtra = wordLyr.property("ADBE Text Properties").property("ADBE Text Animators");
             var ea = animsExtra.addProperty("ADBE Text Animator");
-            ea.name = "WordAnim*" + animStyle;
+            ea.name = "WordAnim_" + animStyle;
             addIndexSelector(ea, 0, len);
             var eaP = ea.property("ADBE Text Animator Properties");
             if (def.skew)  { setKeyframesArr(eaP.addProperty("ADBE Text Skew"), buildScaledTimes(tAnim, dur, def.skewT), def.skew, true); }
@@ -2105,7 +2592,7 @@ function createHybridCaptionGroup(comp, ld, style, gIdx, anchorTarget, prevLayer
         var w = ld.words[wi];
         var wStr = (wi + 1) < 10 ? ("0" + (wi + 1)) : String(wi + 1);
         var wLayer = comp.layers.addText(w.word);
-        wLayer.name = "ACAP_G" + grpStr + "*W" + wStr + "*" + String(w.word).substring(0, 14);
+        wLayer.name = "ACAP_G" + grpStr + "_W" + wStr + "_" + String(w.word).substring(0, 14);
         wLayer.label = grpLabel;
         var timing = computeHybridWordTiming(w, grpIn, grpOut, style, fps);
         wLayer.inPoint = timing.inPoint;
@@ -2129,12 +2616,15 @@ function createHybridCaptionGroup(comp, ld, style, gIdx, anchorTarget, prevLayer
     layoutHybridGroupWords(wordEntries, metrics);
     for (var ai = 0; ai < wordEntries.length; ai++) {
         applyHybridWordAnimations(wordEntries[ai].layer, wordEntries[ai].wObj, grpIn, style, metrics, fps);
+        if (!style.plain && style.ffxPath) {
+            applyFfxPresetToLayer(comp, wordEntries[ai].layer, style.ffxPath);
+        }
     }
     return { groupLayer: grpNull, tailLayer: lastCreated };
 }
 function isCaptionTextLayer(lyr) {
     if (!lyr || lyr.name.indexOf("ACAP_") !== 0) { return false; }
-    if (lyr.name === "ACAP_CTRL" || lyr.name === "ACAP_SAFE_GUIDE" || lyr.name.indexOf("ACAP_GRP_") === 0) { return false; }
+    if (lyr.name === "ACAP_CTRL" || lyr.name === "ACAP_SAFE_GUIDE" || lyr.name === "ACAP_PREVIEW" || lyr.name.indexOf("ACAP_GRP_") === 0) { return false; }
     try { return Boolean(lyr.property("ADBE Text Properties") && lyr.property("ADBE Text Properties").property("ADBE Text Document")); } catch (e) { return false; }
 }
 function restyleHybridGroups(comp, grpLayers, style) {
@@ -2228,6 +2718,9 @@ function restyleHybridGroups(comp, grpLayers, style) {
             layoutHybridGroupWords(wordEntries, metrics);
             for (var ai = 0; ai < wordEntries.length; ai++) {
                 applyHybridWordAnimations(wordEntries[ai].layer, wordEntries[ai].wObj, grp.inPoint, style, metrics, fps);
+                if (!style.plain && style.ffxPath) {
+                    applyFfxPresetToLayer(comp, wordEntries[ai].layer, style.ffxPath);
+                }
             }
         }
     } finally {
@@ -2528,22 +3021,30 @@ function clearACAPLayers(comp, keyScope, includeGuide) {
 // -----------------------------------------------------------------------------
 //  ASYNC BACKGROUND RUNNER (VBS + scheduleTask - never freezes AE!)
 // -----------------------------------------------------------------------------
+function getAcGlobals() {
+    if (!$.global.__AC || typeof $.global.__AC !== "object") {
+        $.global.__AC = { taskId: null, activeJob: null, jobSeq: 0, onTick: null, srtParseTick: null, barProbe: null };
+    }
+    return $.global.__AC;
+}
 function stopActiveBackgroundTask() {
-    if ($.global.__AC_TaskId !== undefined && $.global.__AC_TaskId !== null) {
-        try { app.cancelTask($.global.__AC_TaskId); } catch (e) {}
-        $.global.__AC_TaskId = null;
+    var g = getAcGlobals();
+    if (g.taskId !== undefined && g.taskId !== null) {
+        try { app.cancelTask(g.taskId); } catch (e) {}
+        g.taskId = null;
     }
 }
 function formatEtaSec(sec) {
     var s = Math.max(0, Math.round(Number(sec) || 0));
     if (s <= 0) { return ""; }
-    if (s < 60) { return "~~" + s + "s"; }
+    if (s < 60) { return "~" + s + "s"; }
     var m = Math.floor(s / 60);
     var rem = s % 60;
-    return "~~" + m + "m " + rem + "s";
+    return "~" + m + "m " + rem + "s";
 }
 function cancelActiveTranscription() {
-    var st = $.global.__AC_ActiveJob;
+    var g = getAcGlobals();
+    var st = g.activeJob;
     stopActiveBackgroundTask();
     if (st) {
         if (st.cancelPath) {
@@ -2566,11 +3067,21 @@ function cancelActiveTranscription() {
             } catch (e3) {}
         }
     }
-    $.global.__AC_ActiveJob = null;
+    g.activeJob = null;
+}
+function writeTextFileStrict(filePath, content, encoding) {
+    var f = new File(filePath);
+    if (encoding) { f.encoding = encoding; }
+    if (!f.open("w")) {
+        throw new Error("Could not open file for writing: " + filePath);
+    }
+    try { f.write(content); } finally { f.close(); }
 }
 function launchAsyncTranscription(jobObj, callbacks) {
     cancelActiveTranscription();
-    var workDir = getWorkDir();
+    var g = getAcGlobals();
+    var jobId      = String(++g.jobSeq) + "_" + String(new Date().getTime());
+    var workDir    = getWorkDir();
     var jobPath    = workDir + "\\ac_job.json";
     var progPath   = workDir + "\\ac_prog.json";
     var donePath   = workDir + "\\ac_done.flag";
@@ -2584,36 +3095,37 @@ function launchAsyncTranscription(jobObj, callbacks) {
         var oldF = new File(filesToClear[fci]);
         if (oldF.exists) { try { oldF.remove(); } catch (e) {} }
     }
+    jobObj.job_id        = jobId;
     jobObj.progress_file = progPath;
     jobObj.pid_file      = pidPath;
     jobObj.cancel_file   = cancelPath;
-    var jf = new File(jobPath);
-    jf.encoding = "UTF-8";
-    jf.open("w");
-    jf.write(JSON_AC.stringify(jobObj));
-    jf.close();
-    // Write ASCII batch script (no UTF-8 BOM - cmd.exe chokes on BOM!)
-    var batLines = [
-        "@echo off",
-        '"' + PYTHON_EXE + '" "' + TRANSCRIBE_PY + '" --job "' + jobPath + '" > "' + logPath + '" 2>&1',
-        "if %ERRORLEVEL%==0 (",
-        '  echo OK>"' + donePath + '"',
-        ") else (",
-        '  echo ERR>"' + donePath + '"',
-        ")"
-    ];
-    var bf = new File(batPath);
-    bf.encoding = "ASCII";
-    bf.open("w");
-    bf.write(batLines.join("\r\n") + "\r\n");
-    bf.close();
-    // Launch via hidden WScript.Shell (window style 0, async False -> instant return)
-    var vf = new File(vbsPath);
-    vf.encoding = "ASCII";
-    vf.open("w");
-    vf.write('CreateObject("WScript.Shell").Run Chr(34) & "' + batPath + '" & Chr(34), 0, False\r\n');
-    vf.close();
-    $.global.__AC_ActiveJob = {
+    try {
+        var pyExe = getActivePythonExe(jobObj.settingsObj);
+        var pyScr = getActiveTranscribePy(jobObj.settingsObj);
+        var cleanJobObj = {};
+        for (var jk in jobObj) {
+            if (Object.prototype.hasOwnProperty.call(jobObj, jk) && jk !== "settingsObj") { cleanJobObj[jk] = jobObj[jk]; }
+        }
+        writeTextFileStrict(jobPath, JSON_AC.stringify(cleanJobObj), "UTF-8");
+        // Write ASCII batch script (no UTF-8 BOM - cmd.exe chokes on BOM!)
+        var batLines = [
+            "@echo off",
+            '"' + pyExe + '" "' + pyScr + '" --job "' + jobPath + '" > "' + logPath + '" 2>&1',
+            "if %ERRORLEVEL%==0 (",
+            '  echo OK>"' + donePath + '"',
+            ") else (",
+            '  echo ERR>"' + donePath + '"',
+            ")"
+        ];
+        writeTextFileStrict(batPath, batLines.join("\r\n") + "\r\n", "ASCII");
+        // Launch via hidden WScript.Shell (window style 0, async False -> instant return)
+        writeTextFileStrict(vbsPath, 'CreateObject("WScript.Shell").Run Chr(34) & "' + batPath + '" & Chr(34), 0, False\r\n', "ASCII");
+    } catch (ioErr) {
+        if (callbacks.onError) { callbacks.onError("Failed to prepare job files: " + ioErr.message, ""); }
+        return;
+    }
+    g.activeJob = {
+        jobId:      jobId,
         progPath:   progPath,
         donePath:   donePath,
         logPath:    logPath,
@@ -2626,9 +3138,9 @@ function launchAsyncTranscription(jobObj, callbacks) {
         startMs:    new Date().getTime(),
         ticks: 0
     };
-    $.global.__AC_OnTick = function () {
-        var st = $.global.__AC_ActiveJob;
-        if (!st) { stopActiveBackgroundTask(); return; }
+    g.onTick = function () {
+        var st = g.activeJob;
+        if (!st || st.jobId !== jobId) { return; }
         st.ticks++;
         // Update progress bar + ETA from progress JSON
         try {
@@ -2656,7 +3168,7 @@ function launchAsyncTranscription(jobObj, callbacks) {
         var df = new File(st.donePath);
         if (!df.exists) { return; }
         stopActiveBackgroundTask();
-        $.global.__AC_ActiveJob = null;   // block any duplicate tick before callbacks run
+        g.activeJob = null;   // block any duplicate tick before callbacks run
         var flagText = "";
         try {
             if (df.open("r")) { flagText = trimStr(df.read()); df.close(); }
@@ -2672,7 +3184,10 @@ function launchAsyncTranscription(jobObj, callbacks) {
             if (outF.exists) {
                 try {
                     outF.encoding = "UTF-8";
-                    outF.open("r");
+                    if (!outF.open("r")) {
+                        st.onError("Could not open output file: " + st.outPath, logTail);
+                        return;
+                    }
                     var rawJson = outF.read();
                     outF.close();
                     var parsed = JSON_AC.parse(rawJson);
@@ -2689,13 +3204,15 @@ function launchAsyncTranscription(jobObj, callbacks) {
         }
         st.onError("Transcription failed. Check log details.", logTail);
     };
+    $.global.__AC_OnTick = g.onTick; // stable trampoline for scheduleTask & mocks
     try {
         system.callSystem('cmd.exe /c wscript.exe //B //Nologo "' + vbsPath + '"');
     } catch (e) {
+        g.activeJob = null;
         if (callbacks.onError) { callbacks.onError("Failed to start Python runner: " + e.message, ""); }
         return;
     }
-    $.global.__AC_TaskId = app.scheduleTask("__AC_OnTick()", 350, true);
+    g.taskId = app.scheduleTask("__AC_OnTick()", 350, true);
 }
 function getHfModelCached(modelName) {
     try {
@@ -2712,12 +3229,14 @@ function getHfModelCached(modelName) {
         return false;
     }
 }
-function runPreflightChecks(modelName) {
-    var pyOk = (new File(PYTHON_EXE)).exists;
+function runPreflightChecks(modelName, settingsObj) {
+    var pyExe = getActivePythonExe(settingsObj);
+    var pyScr = getActiveTranscribePy(settingsObj);
+    var pyOk = (new File(pyExe)).exists;
     var cudaOk = false, cudaLabel = "CUDA GPU: not checked";
-    if (pyOk && (new File(TRANSCRIBE_PY)).exists) {
+    if (pyOk && (new File(pyScr)).exists) {
         try {
-            var out = system.callSystem('cmd.exe /c ""' + PYTHON_EXE + '" "' + TRANSCRIBE_PY + '" --check"');
+            var out = system.callSystem('cmd.exe /c ""' + pyExe + '" "' + pyScr + '" --check"');
             var m = String(out || "").match(/CUDA_DEVICES:(\d+)/);
             if (m && parseInt(m[1], 10) > 0) {
                 cudaOk = true;
@@ -2740,14 +3259,14 @@ function runPreflightChecks(modelName) {
         }
     } catch (e2) {}
     return {
-        python:  { ok: pyOk,   text: pyOk ? "Python: Found (Python311)" : "Python: Missing (" + PYTHON_EXE + ")" },
+        python:  { ok: pyOk,   text: pyOk ? formatPythonFoundLabel(pyExe) : "Python: Missing (" + pyExe + ")" },
         cuda:    { ok: cudaOk, text: cudaLabel },
         model:   { ok: modOk,  text: "Model (" + (modelName || "medium") + "): " + (modOk ? "Cached offline" : "Not cached (needs internet once)") },
         project: { ok: projOk, text: projOk ? ("Project: Saved (" + projName + ")") : "Project: Unsaved (press Ctrl+S)" }
     };
 }
 // -----------------------------------------------------------------------------
-//  UI THEME + WIDGET KIT  (flat dark surfaces, one amber accent)
+//  UI THEME + WIDGET KIT  (flat dark surfaces, single #EB2344 accent)
 // -----------------------------------------------------------------------------
 var THEME = {
     app:      [0.078, 0.082, 0.094],   // #141518  panel background
@@ -2756,10 +3275,10 @@ var THEME = {
     field:    [0.184, 0.192, 0.216],   // #2F3137  inputs + inactive chips
     track:    [0.216, 0.227, 0.255],   // #373A41  progress track
     text:     [0.925, 0.933, 0.949],   // #ECEEF2  primary text
-    dim:      [0.640, 0.663, 0.702],   // #A3A9B3  labels
-    faint:    [0.475, 0.494, 0.533],   // #797E88  hints
-    accent:   [1.000, 0.773, 0.239],   // #FFC53D  brand accent
-    onAccent: [0.086, 0.090, 0.102],   // #16171A  text on accent
+    dim:      [0.640, 0.663, 0.702],   // #A3A9B3  labels (6.9:1 on card)
+    faint:    [0.549, 0.576, 0.627],   // #8C93A0  hints (5.3:1 on card)
+    accent:   [0.922, 0.137, 0.267],   // #EB2344  brand accent
+    onAccent: [1.000, 1.000, 1.000],   // #FFFFFF  text on accent (4.3:1)
     ok:       [0.290, 0.871, 0.502],   // #4ADE80
     warn:     [1.000, 0.722, 0.239],   // #FFB83D
     err:      [1.000, 0.447, 0.447]    // #FF7272
@@ -2850,6 +3369,7 @@ function buildUI(root) {
         editColorDirty: false,
         cudaProbe: null,    // last full CUDA probe result (null = not checked yet)
         lastProjectItems: -1,
+        fontDropdownsLoaded: false,
         fontMemo: {},       // memoized font resolution (cleared when font settings change)
         busy: false
     };
@@ -3006,7 +3526,7 @@ function buildUI(root) {
         var lbl = row.add("statictext", undefined, text);
         lbl.alignment = ["fill", "center"];
         styleLabel(lbl, THEME.dim, 8, false);
-        lbl.dot = dot;
+        lbl.__dot = dot;
         return lbl;
     }
     function makeProgressBar(parent, barH) {
@@ -3089,7 +3609,7 @@ function buildUI(root) {
         { key: "settings", label: "Settings"  }
     ], function (key) {
         if (key === "edit")     { try { loadSelectedLayerIntoEditor(); } catch (eEd) {} }
-        if (key === "settings") { try { syncSettingsToSettingsUI(); } catch (eSt) {} }
+        if (key === "settings") { try { syncSettingsToSettingsUI(true); } catch (eSt) {} }
         switchScreen(key);
         if (key === "settings") { try { refreshPreflightUI(false); } catch (ePf) {} }
     });
@@ -3192,21 +3712,31 @@ function buildUI(root) {
     styleField(etSrtPath);
     etSrtPath.helpTip = "Path to a UTF-8 .srt file (or paste SRT text below)";
     var btnSrtBrowse = rowSrtFile.add("button", undefined, "Browse...");
-    btnSrtBrowse.preferredSize = [60, 22];
+    btnSrtBrowse.preferredSize = [68, 22];
     styleButton(btnSrtBrowse, "secondary");
     btnSrtBrowse.helpTip = "Pick an .srt file from disk and load it";
-    var btnSrtLoad = rowSrtFile.add("button", undefined, "Load");
-    btnSrtLoad.preferredSize = [38, 22];
+    var rowSrtActions = srcPageSrt.add("group");
+    rowSrtActions.orientation   = "row";
+    rowSrtActions.alignment     = ["fill", "top"];
+    rowSrtActions.alignChildren = ["fill", "center"];
+    rowSrtActions.spacing       = 6;
+    rowSrtActions.margins       = 0;
+    var btnSrtLoad = rowSrtActions.add("button", undefined, "Load");
+    btnSrtLoad.preferredSize.height = 22;
     styleButton(btnSrtLoad, "ghost");
     btnSrtLoad.helpTip = "Load the .srt file path shown in the box";
-    var btnSrtClearText = rowSrtFile.add("button", undefined, "Clear");
-    btnSrtClearText.preferredSize = [40, 22];
+    var btnSrtClearText = rowSrtActions.add("button", undefined, "Clear");
+    btnSrtClearText.preferredSize.height = 22;
     styleButton(btnSrtClearText, "ghost");
     btnSrtClearText.helpTip = "Clear the loaded SRT path and text";
-    var btnSrtSync = rowSrtFile.add("button", undefined, "Sync");
-    btnSrtSync.preferredSize = [42, 22];
+    var btnSrtSync = rowSrtActions.add("button", undefined, "Sync");
+    btnSrtSync.preferredSize.height = 22;
     styleButton(btnSrtSync, "secondary");
     btnSrtSync.helpTip = "Sync active composition and selected timeline layer";
+    var btnSrtCueEditor = rowSrtActions.add("button", undefined, "Cues...");
+    btnSrtCueEditor.preferredSize.height = 22;
+    styleButton(btnSrtCueEditor, "secondary");
+    btnSrtCueEditor.helpTip = "Open the Visual Cue List Editor (edit, split, merge cues & jump playhead)";
     var etSrtContent = srcPageSrt.add("edittext", undefined, "", { multiline: true, scrollable: true });
     etSrtContent.preferredSize.height = 58;
     etSrtContent.alignment            = ["fill", "top"];
@@ -3255,6 +3785,10 @@ function buildUI(root) {
     ddAnimStyle.selection = 0;
     ddAnimStyle.alignment = ["fill", "center"];
     styleField(ddAnimStyle);
+    var btnEditMotion = rowWAnim.add("button", undefined, "Edit...");
+    btnEditMotion.preferredSize = [48, 22];
+    styleButton(btnEditMotion, "secondary");
+    btnEditMotion.helpTip = "Customize word motion keyframes (start frame, duration, opacity, position, scale, rotation, easing) & preview";
     var lblPop = rowWAnim.add("statictext", undefined, "Pop %");
     styleLabel(lblPop, THEME.dim, 9, false);
     var etPopScale = rowWAnim.add("edittext", undefined, "100");
@@ -3292,6 +3826,36 @@ function buildUI(root) {
     var chkCaps       = addChip(rowChips, "CAPS", true, "Convert caption text to UPPERCASE");
     var chkShadow     = addChip(rowChips, "Shadow", true, "Add a soft drop shadow to the captions");
     var chkCache      = addChip(rowChips, "Cache", true, "Re-use the last transcript for this comp/layer instead of re-running Whisper");
+    var rowFfx = addRow(cStyle, "FFX", 56);
+    var ddFfx = addDropdown(rowFfx, ["[None]"]);
+    ddFfx.selection = 0;
+    ddFfx.alignment = ["fill", "center"];
+    styleField(ddFfx);
+    ddFfx.helpTip = "Optional After Effects .ffx preset applied at each layer's inPoint (drop .ffx files in presets/)";
+    var btnFfxScan = rowFfx.add("button", undefined, "Scan");
+    btnFfxScan.preferredSize = [44, 22];
+    styleButton(btnFfxScan, "ghost");
+    btnFfxScan.helpTip = "Re-scan the presets/ folder for .ffx files";
+    var btnFfxFolder = rowFfx.add("button", undefined, "Folder");
+    btnFfxFolder.preferredSize = [48, 22];
+    styleButton(btnFfxFolder, "secondary");
+    btnFfxFolder.helpTip = "Open the presets/ folder to add or manage .ffx animation presets";
+    var ffxPresetEntries = [];
+    function refreshFfxDropdown(keepPath) {
+        var curPath = keepPath;
+        if (curPath === undefined && ddFfx.selection && ddFfx.selection.index > 0 && ffxPresetEntries[ddFfx.selection.index - 1]) {
+            curPath = ffxPresetEntries[ddFfx.selection.index - 1].path;
+        }
+        ffxPresetEntries = scanFfxPresets(getActiveFfxFolder(ST.settings));
+        ddFfx.removeAll();
+        ddFfx.add("item", "[None]");
+        var selIdx = 0;
+        for (var fi = 0; fi < ffxPresetEntries.length; fi++) {
+            ddFfx.add("item", ffxPresetEntries[fi].name);
+            if (curPath && ffxPresetEntries[fi].path === curPath) { selIdx = fi + 1; }
+        }
+        if (ddFfx.items.length > selIdx) { ddFfx.selection = ddFfx.items[selIdx]; }
+    }
     // ---- 3. GENERATE & APPLY ----
     var cRun = addCard(screenCaptions, 3, "GENERATE & APPLY");
     cRun.alignment = ["fill", "fill"];
@@ -3310,7 +3874,7 @@ function buildUI(root) {
     btnGenerate.helpTip = "Step 1: Transcribe Comp/Layer audio (or load cache) into SRT cues without adding layers yet";
     var btnApply = rowPrimaryRun.add("button", undefined, "APPLY TO COMP");
     btnApply.preferredSize.height = 34;
-    styleButton(btnApply, "primary");
+    styleButton(btnApply, "secondary");
     setButtonEnabled(btnApply, false);
     btnApply.helpTip = "Step 2: Add the generated or imported SRT captions onto the After Effects timeline";
     var rowSecondary = cRun.add("group");
@@ -3322,11 +3886,11 @@ function buildUI(root) {
     var btnRestyle = rowSecondary.add("button", undefined, "Re-style");
     btnRestyle.preferredSize.height = 26;
     styleButton(btnRestyle, "secondary");
-    btnRestyle.helpTip = "Apply the current Style settings to existing ACAP* layers in place";
+    btnRestyle.helpTip = "Apply the current Style settings to existing ACAP_* layers in place";
     var btnClear = rowSecondary.add("button", undefined, "Clear");
     btnClear.preferredSize.height = 26;
     styleButton(btnClear, "secondary");
-    btnClear.helpTip = "Remove all ACAP* caption layers from the selected comp";
+    btnClear.helpTip = "Remove all ACAP_* caption layers from the selected comp";
     var btnExportSrt = rowSecondary.add("button", undefined, "Export SRT");
     btnExportSrt.preferredSize.height = 26;
     styleButton(btnExportSrt, "secondary");
@@ -3431,12 +3995,12 @@ function buildUI(root) {
     // ---- PAGE: TEXT & COLOR ----
     var cFonts = addCard(pageText, null, "FONTS");
     var rowDefFont = addRow(cFonts, "Default", 56);
-    var ddDefFont = addDropdown(rowDefFont, ["[Use Template Font]"].concat(fontLabels));
+    var ddDefFont = addDropdown(rowDefFont, ["[Use Template Font]"]);
     ddDefFont.alignment = ["fill", "center"];
     styleField(ddDefFont);
     ddDefFont.helpTip = "Overrides the font of every template (leave on template font to keep each template's own font)";
     var rowDefHindiFont = addRow(cFonts, "Hindi", 56);
-    var ddDefHindiFont = addDropdown(rowDefHindiFont, ["[Auto Devanagari Font]"].concat(fontLabels));
+    var ddDefHindiFont = addDropdown(rowDefHindiFont, ["[Auto Devanagari Font]"]);
     ddDefHindiFont.alignment = ["fill", "center"];
     styleField(ddDefHindiFont);
     ddDefHindiFont.helpTip = "Font used when captions contain Devanagari script";
@@ -3471,6 +4035,33 @@ function buildUI(root) {
     var btnPickStroke = rowDefStroke.add("button", undefined, "Pick");
     btnPickStroke.preferredSize = [40, 22];
     styleButton(btnPickStroke, "secondary");
+    var rowDefPalette = addRow(cColors, "Palette", 56);
+    var paletteDraftHex = (isArr(ST.settings.paletteHex) && ST.settings.paletteHex.length >= 7) ? ST.settings.paletteHex.slice() : DEFAULT_PALETTE_HEX.slice();
+    var paletteSwatches = [];
+    for (var psw = 0; psw < 7; psw++) {
+        (function (idx) {
+            var swBtn = rowDefPalette.add("button", undefined, " ");
+            swBtn.preferredSize = [22, 20];
+            setBg(swBtn, hexToRgbNorm(paletteDraftHex[idx]));
+            swBtn.helpTip = "Palette Color " + (idx + 1) + " (" + paletteDraftHex[idx] + ") — click to change";
+            swBtn.onClick = function () {
+                var curInt = parseInt(normalizeHexColor(paletteDraftHex[idx], DEFAULT_PALETTE_HEX[idx]).substring(1), 16);
+                var picked = -1;
+                try { picked = $.colorPicker(curInt); } catch (e) {}
+                if (picked !== -1 && picked !== undefined) {
+                    var nh = intColorToHex(picked);
+                    paletteDraftHex[idx] = nh;
+                    setBg(swBtn, hexToRgbNorm(nh));
+                    swBtn.helpTip = "Palette Color " + (idx + 1) + " (" + nh + ") — click to change";
+                }
+            };
+            paletteSwatches.push(swBtn);
+        }(psw));
+    }
+    var btnResetPalette = rowDefPalette.add("button", undefined, "Reset");
+    btnResetPalette.preferredSize = [46, 20];
+    styleButton(btnResetPalette, "ghost");
+    btnResetPalette.helpTip = "Restore the default 7-color caption palette";
     var cPrompt = addCard(pageText, null, "PROMPT & DICTIONARY");
     var rowDefPrompt = addRow(cPrompt, "Words", 56);
     var etDefPrompt = rowDefPrompt.add("edittext", undefined, ST.settings.extraPrompt);
@@ -3543,7 +4134,8 @@ function buildUI(root) {
     var chkDefNeverRep   = addChip(rowDefFlags1, "No Repeat Color", Boolean(ST.settings.neverRepeatColor), "Never use the same colour for two neighbouring words");
     var chkDefStripPunct = addChip(rowDefFlags1, "Strip Punct", Boolean(ST.settings.stripPunct), "Remove punctuation at the start/end of each word");
     var rowDefFlags2 = addRow(cBehave, null);
-    var chkDefResScale   = addChip(rowDefFlags2, "Res-Aware Scale", Boolean(ST.settings.resAwareScaling), "Scale font, stroke and motion with composition height");
+    var chkDefResScale     = addChip(rowDefFlags2, "Res-Aware Scale", Boolean(ST.settings.resAwareScaling), "Scale font, stroke and motion with composition height");
+    var chkDefSmoothTiming = addChip(rowDefFlags2, "Smooth Timing", Boolean(ST.settings.smoothTiming), "Opens captions 80ms early, enforces 300ms min duration, and bridges silences <= 600ms");
     // ---- PAGE: ENGINE ----
     var cEngine = addCard(pageEngine, null, "TRANSCRIPTION");
     var rowDefLang = addRow(cEngine, "Speech", 56);
@@ -3573,6 +4165,35 @@ function buildUI(root) {
     var lblPfCuda    = addStatusLine(cSystem, "CUDA GPU: checking...");
     var lblPfModel   = addStatusLine(cSystem, "Model: checking...");
     var lblPfProject = addStatusLine(cSystem, "Project: checking...");
+    var cPaths = addCard(pageEngine, null, "PATHS (PORTABLE)");
+    var rowPathPy = addRow(cPaths, "Python", 48);
+    var etDefPyExe = rowPathPy.add("edittext", undefined, getActivePythonExe(ST.settings));
+    etDefPyExe.alignment = ["fill", "center"];
+    styleField(etDefPyExe);
+    etDefPyExe.helpTip = "Path to python.exe (Python 3.11+ with faster-whisper installed)";
+    var btnBrowsePy = rowPathPy.add("button", undefined, "...");
+    btnBrowsePy.preferredSize = [28, 22];
+    styleButton(btnBrowsePy, "secondary");
+    var btnAutoPy = rowPathPy.add("button", undefined, "Auto");
+    btnAutoPy.preferredSize = [42, 22];
+    styleButton(btnAutoPy, "ghost");
+    btnAutoPy.helpTip = "Auto-detect Python on this PC";
+    var rowPathScr = addRow(cPaths, "Script", 48);
+    var etDefTransPy = rowPathScr.add("edittext", undefined, getActiveTranscribePy(ST.settings));
+    etDefTransPy.alignment = ["fill", "center"];
+    styleField(etDefTransPy);
+    etDefTransPy.helpTip = "Path to tools/transcribe.py";
+    var btnBrowseScr = rowPathScr.add("button", undefined, "...");
+    btnBrowseScr.preferredSize = [28, 22];
+    styleButton(btnBrowseScr, "secondary");
+    var rowPathFfx = addRow(cPaths, "FFX Dir", 48);
+    var etDefFfxDir = rowPathFfx.add("edittext", undefined, getActiveFfxFolder(ST.settings));
+    etDefFfxDir.alignment = ["fill", "center"];
+    styleField(etDefFfxDir);
+    etDefFfxDir.helpTip = "Folder scanned for .ffx animation presets";
+    var btnBrowseFfx = rowPathFfx.add("button", undefined, "...");
+    btnBrowseFfx.preferredSize = [28, 22];
+    styleButton(btnBrowseFfx, "secondary");
     // ---- SETTINGS ACTIONS (always visible) ----
     var rowDefBtns = screenSettings.add("group");
     rowDefBtns.orientation   = "row";
@@ -3654,6 +4275,12 @@ function buildUI(root) {
             Boolean(ST.stagedWords && ST.stagedWords.length > 0) ||
             Boolean(ST.hasValidSrt)
         );
+        // Keep only the active next step accented so the 2-step flow reads clearly
+        styleButton(btnGenerate, canApply ? "secondary" : "primary");
+        btnGenerate.preferredSize.height = 34;
+        styleButton(btnApply, canApply ? "primary" : "secondary");
+        btnApply.preferredSize.height = 34;
+        setButtonEnabled(btnGenerate, !ST.busy);
         setButtonEnabled(btnApply, canApply);
     }
     function setBusy(isBusy) {
@@ -3668,6 +4295,7 @@ function buildUI(root) {
         setButtonEnabled(btnSrtLoad, !isBusy);
         setButtonEnabled(btnSrtClearText, !isBusy);
         setButtonEnabled(btnSrtSync, !isBusy);
+        setButtonEnabled(btnSrtCueEditor, !isBusy);
         btnGenerate.text = isBusy ? "WORKING..." : "GENERATE SRT";
         refreshApplyButtonState();
     }
@@ -3893,7 +4521,7 @@ function buildUI(root) {
         var mSel = MODEL_NAMES[ddDefModel.selection ? ddDefModel.selection.index : 3];
         if (forceCudaProbe) {
             // Full probe: starts Python once (can take a few seconds) -> only when Check is pressed
-            var res = runPreflightChecks(mSel);
+            var res = runPreflightChecks(mSel, ST.settings);
             ST.cudaProbe = res.cuda;
             setLabelTone(lblPfPython,  res.python.ok,  res.python.text);
             setLabelTone(lblPfCuda,    res.cuda.ok,    res.cuda.text);
@@ -3903,9 +4531,10 @@ function buildUI(root) {
             return;
         }
         // Cheap checks only (no Python launch): script file, model cache folder, project file
+        var pyExe = getActivePythonExe(ST.settings);
         var pyOk = false;
-        try { pyOk = (new File(PYTHON_EXE)).exists; } catch (e0) {}
-        setLabelTone(lblPfPython, pyOk, pyOk ? "Python: Found (Python311)" : "Python: Missing (" + PYTHON_EXE + ")");
+        try { pyOk = (new File(pyExe)).exists; } catch (e0) {}
+        setLabelTone(lblPfPython, pyOk, pyOk ? formatPythonFoundLabel(pyExe) : "Python: Missing (" + pyExe + ")");
         if (ST.cudaProbe) {
             setLabelTone(lblPfCuda, ST.cudaProbe.ok, ST.cudaProbe.text);
         } else {
@@ -3919,16 +4548,25 @@ function buildUI(root) {
         } catch (e2) {}
         setLabelTone(lblPfProject, projOk, projOk ? ("Project: Saved (" + projName + ")") : "Project: Unsaved (press Ctrl+S)");
     }
-    function syncSettingsToSettingsUI() {
+    function ensureFontDropdownsLoaded() {
+        if (ST.fontDropdownsLoaded) { return; }
+        ST.fontDropdownsLoaded = true;
+        for (var i = 0; i < fontLabels.length; i++) {
+            try { ddDefFont.add("item", fontLabels[i]); } catch (e1) {}
+            try { ddDefHindiFont.add("item", fontLabels[i]); } catch (e2) {}
+        }
+    }
+    function syncSettingsToSettingsUI(loadFonts) {
+        if (loadFonts) { ensureFontDropdownsLoaded(); }
         var defFontIdx = 0;
-        if (ST.settings.defaultFontPs) {
+        if (ST.fontDropdownsLoaded && ST.settings.defaultFontPs) {
             for (var fi2 = 0; fi2 < ST.fonts.length; fi2++) {
                 if (ST.fonts[fi2].psName === ST.settings.defaultFontPs) { defFontIdx = fi2 + 1; break; }
             }
         }
         if (ddDefFont.items.length > defFontIdx) { ddDefFont.selection = ddDefFont.items[defFontIdx]; }
         var hindiIdx = 0;
-        if (ST.settings.hindiFontPs) {
+        if (ST.fontDropdownsLoaded && ST.settings.hindiFontPs) {
             for (var hi2 = 0; hi2 < ST.fonts.length; hi2++) {
                 if (ST.fonts[hi2].psName === ST.settings.hindiFontPs) { hindiIdx = hi2 + 1; break; }
             }
@@ -3964,9 +4602,18 @@ function buildUI(root) {
         if (ddDefKaraoke.items.length > presetIdx) { ddDefKaraoke.selection = ddDefKaraoke.items[presetIdx]; }
         updateSwatchColor(normHex);
         etDefPrompt.text       = ST.settings.extraPrompt || "";
+        etDefPyExe.text        = getActivePythonExe(ST.settings);
+        etDefTransPy.text      = getActiveTranscribePy(ST.settings);
+        etDefFfxDir.text       = getActiveFfxFolder(ST.settings);
         chkDefNeverRep.setValue(Boolean(ST.settings.neverRepeatColor));
         chkDefStripPunct.setValue(Boolean(ST.settings.stripPunct));
         chkDefResScale.setValue(Boolean(ST.settings.resAwareScaling));
+        chkDefSmoothTiming.setValue(Boolean(ST.settings.smoothTiming));
+        paletteDraftHex = (isArr(ST.settings.paletteHex) && ST.settings.paletteHex.length >= 7) ? ST.settings.paletteHex.slice() : DEFAULT_PALETTE_HEX.slice();
+        for (var psI = 0; psI < paletteSwatches.length; psI++) {
+            setBg(paletteSwatches[psI], hexToRgbNorm(paletteDraftHex[psI]));
+            paletteSwatches[psI].helpTip = "Palette Color " + (psI + 1) + " (" + paletteDraftHex[psI] + ") — click to change";
+        }
         refreshDictSummary();
         updateHindiFontWarning();
     }
@@ -4140,7 +4787,7 @@ function buildUI(root) {
         };
         btnDlgBrowse.onClick = function () {
             var picked = null;
-            try { picked = File.openDialog("Select Hinglish Dictionary JSON", ".json"); } catch (e) {}
+            try { picked = File.openDialog("Select Hinglish Dictionary JSON", "*.json"); } catch (e) {}
             if (picked) { loadFromPath(picked.fsName); }
         };
         btnDlgReload.onClick = function () { loadFromPath(etDlgPath.text); };
@@ -4211,6 +4858,468 @@ function buildUI(root) {
         etWpl.enabled      = multiWord;
         etMaxChars.enabled = multiWord;
     }
+    function refreshMotionDropdown(selectId) {
+        var items = getMotionDropdownItems(ST.settings);
+        var curId = selectId;
+        if (!curId && ddAnimStyle.selection) {
+            var oldItems = getMotionDropdownItems(ST.settings);
+            if (oldItems[ddAnimStyle.selection.index]) { curId = oldItems[ddAnimStyle.selection.index].id; }
+        }
+        ddAnimStyle.removeAll();
+        var selIdx = 0;
+        for (var i = 0; i < items.length; i++) {
+            ddAnimStyle.add("item", items[i].label);
+            if (curId && items[i].id === curId) { selIdx = i; }
+        }
+        if (ddAnimStyle.items.length > 0) { ddAnimStyle.selection = ddAnimStyle.items[selIdx]; }
+    }
+    function removePreviewLayer(comp) {
+        if (!comp) { return; }
+        try {
+            for (var i = comp.numLayers; i >= 1; i--) {
+                if (comp.layer(i).name === "ACAP_PREVIEW") {
+                    try { comp.layer(i).remove(); } catch (e) {}
+                }
+            }
+        } catch (e2) {}
+    }
+    function previewMotionOnComp(comp, mDraft) {
+        if (!comp) { return { ok: false, err: "Select a composition first (click Sync)." }; }
+        removePreviewLayer(comp);
+        var fps = comp.frameRate || 30;
+        var t0 = Math.max(0, Number(comp.time) || 0);
+        var dur = 2.5;
+        if (t0 + dur > comp.duration && comp.duration > 0.5) { t0 = Math.max(0, comp.duration - dur); }
+        var stObj = readCurrentStyle();
+        stObj.word.animStyle = mDraft.id || "preview_motion";
+        stObj.word.motionDef = mDraft;
+        stObj.word.mode = (stObj.word.mode === "karaoke" || stObj.word.mode === "typewriter") ? "word_reveal" : stObj.word.mode;
+        stObj.ffxPath = "";
+        var leadSec = Math.max(0, -mDraft.startF / fps) + (2 / fps);
+        var sampleRaw = stObj.word.mode === "single_word"
+            ? [{ word: "PREVIEW", start: t0 + leadSec, end: t0 + leadSec + 1.0, color_rgb: PALETTE[0] }]
+            : [
+                { word: "Hello",   start: t0 + leadSec,        end: t0 + leadSec + 0.5, color_rgb: PALETTE[0] },
+                { word: "Motion",  start: t0 + leadSec + 0.55, end: t0 + leadSec + 1.1, color_rgb: PALETTE[2] },
+                { word: "Preview", start: t0 + leadSec + 1.15, end: t0 + leadSec + 1.7, color_rgb: PALETTE[3] }
+              ];
+        var prep = prepareWords(sampleRaw, stObj.word);
+        app.beginUndoGroup("AutoCaption Motion Preview");
+        try {
+            var pLyr = createCaptionLayer(comp, { words: prep, start: t0, end: t0 + dur }, stObj, 0, null, null, "ACAP_PREVIEW_TEMP");
+            pLyr.name = "ACAP_PREVIEW";
+            pLyr.label = 14;
+            try { comp.time = t0; } catch (eT) {}
+        } finally {
+            app.endUndoGroup();
+        }
+        return { ok: true, time: t0 };
+    }
+    function openMotionEditorDialog() {
+        var dlg = new Window("dialog", "Motion Keyframe Editor", undefined, { resizeable: true });
+        dlg.orientation   = "column";
+        dlg.alignChildren = ["fill", "top"];
+        dlg.spacing       = 7;
+        dlg.margins       = 10;
+        dlg.preferredSize = [500, 560];
+        setBg(dlg, THEME.app);
+
+        var cList = addCard(dlg, null, "MOTIONS (BUILT-IN & CUSTOM)");
+        var lbMotions = cList.add("listbox", undefined, []);
+        lbMotions.preferredSize = [460, 100];
+        lbMotions.alignment     = ["fill", "top"];
+
+        var rowMBtns = cList.add("group");
+        rowMBtns.orientation   = "row";
+        rowMBtns.alignment     = ["fill", "top"];
+        rowMBtns.alignChildren = ["left", "center"];
+        rowMBtns.spacing       = 6;
+        var btnNewMotion = rowMBtns.add("button", undefined, "New Motion");
+        btnNewMotion.preferredSize = [92, 22];
+        styleButton(btnNewMotion, "secondary");
+        var btnRenameMotion = rowMBtns.add("button", undefined, "Rename");
+        btnRenameMotion.preferredSize = [64, 22];
+        styleButton(btnRenameMotion, "ghost");
+        var btnDelMotion = rowMBtns.add("button", undefined, "Delete");
+        btnDelMotion.preferredSize = [58, 22];
+        styleButton(btnDelMotion, "danger");
+        var btnResetMotion = rowMBtns.add("button", undefined, "Reset Built-in");
+        btnResetMotion.preferredSize = [90, 22];
+        styleButton(btnResetMotion, "ghost");
+
+        var cKey = addCard(dlg, null, "START -> REVEAL KEYFRAMES (RELATIVE TO WORD TIMING)");
+        var rowMName = addRow(cKey, "Name", 56);
+        var etMLabel = rowMName.add("edittext", undefined, "");
+        etMLabel.alignment = ["fill", "center"];
+        styleField(etMLabel);
+
+        var rowMTiming = addRow(cKey, "Timing", 56);
+        var lblSF = rowMTiming.add("statictext", undefined, "Start(f)");
+        styleLabel(lblSF, THEME.dim, 9, false);
+        var etMStartF = rowMTiming.add("edittext", undefined, "0");
+        etMStartF.preferredSize.width = 40;
+        styleField(etMStartF);
+        etMStartF.helpTip = "Frame offset from word reveal (e.g. -5 = start 5 frames before reveal, 0 = on reveal, +2 = after)";
+        var lblDF = rowMTiming.add("statictext", undefined, "Dur(f)");
+        styleLabel(lblDF, THEME.dim, 9, false);
+        var etMDurF = rowMTiming.add("edittext", undefined, "6");
+        etMDurF.preferredSize.width = 40;
+        styleField(etMDurF);
+        etMDurF.helpTip = "Duration of the entrance motion in frames";
+        var lblEase = rowMTiming.add("statictext", undefined, "Ease");
+        styleLabel(lblEase, THEME.dim, 9, false);
+        var ddMEase = addDropdown(rowMTiming, ["Easy Ease", "Linear", "Hold"]);
+        ddMEase.preferredSize.width = 86;
+        styleField(ddMEase);
+
+        var rowMOp = addRow(cKey, "Opacity", 56);
+        var lblOpS = rowMOp.add("statictext", undefined, "Start %");
+        styleLabel(lblOpS, THEME.dim, 9, false);
+        var etMOpS = rowMOp.add("edittext", undefined, "0");
+        etMOpS.preferredSize.width = 44;
+        styleField(etMOpS);
+        var lblOpArrow = rowMOp.add("statictext", undefined, "->");
+        styleLabel(lblOpArrow, THEME.dim, 9, true);
+        var lblOpE = rowMOp.add("statictext", undefined, "End %");
+        styleLabel(lblOpE, THEME.dim, 9, false);
+        var etMOpE = rowMOp.add("edittext", undefined, "100");
+        etMOpE.preferredSize.width = 44;
+        styleField(etMOpE);
+        var chkMFade = addChip(rowMOp, "Fade", true, "Animate opacity from Start % to End %");
+
+        var rowMPos = addRow(cKey, "Pos (px)", 56);
+        var lblPSX = rowMPos.add("statictext", undefined, "Start");
+        styleLabel(lblPSX, THEME.dim, 9, false);
+        var etMPosSX = rowMPos.add("edittext", undefined, "0");
+        etMPosSX.preferredSize.width = 42;
+        styleField(etMPosSX);
+        var etMPosSY = rowMPos.add("edittext", undefined, "24");
+        etMPosSY.preferredSize.width = 42;
+        styleField(etMPosSY);
+        var lblPArrow = rowMPos.add("statictext", undefined, "->");
+        styleLabel(lblPArrow, THEME.dim, 9, true);
+        var lblPEX = rowMPos.add("statictext", undefined, "End");
+        styleLabel(lblPEX, THEME.dim, 9, false);
+        var etMPosEX = rowMPos.add("edittext", undefined, "0");
+        etMPosEX.preferredSize.width = 42;
+        styleField(etMPosEX);
+        var etMPosEY = rowMPos.add("edittext", undefined, "0");
+        etMPosEY.preferredSize.width = 42;
+        styleField(etMPosEY);
+
+        var rowMScale = addRow(cKey, "Scale %", 56);
+        var lblSSX = rowMScale.add("statictext", undefined, "Start");
+        styleLabel(lblSSX, THEME.dim, 9, false);
+        var etMScSX = rowMScale.add("edittext", undefined, "100");
+        etMScSX.preferredSize.width = 42;
+        styleField(etMScSX);
+        var etMScSY = rowMScale.add("edittext", undefined, "100");
+        etMScSY.preferredSize.width = 42;
+        styleField(etMScSY);
+        var lblSArrow = rowMScale.add("statictext", undefined, "->");
+        styleLabel(lblSArrow, THEME.dim, 9, true);
+        var lblSEX = rowMScale.add("statictext", undefined, "End");
+        styleLabel(lblSEX, THEME.dim, 9, false);
+        var etMScEX = rowMScale.add("edittext", undefined, "100");
+        etMScEX.preferredSize.width = 42;
+        styleField(etMScEX);
+        var etMScEY = rowMScale.add("edittext", undefined, "100");
+        etMScEY.preferredSize.width = 42;
+        styleField(etMScEY);
+
+        var rowMRot = addRow(cKey, "Extra", 56);
+        var lblRot = rowMRot.add("statictext", undefined, "Rot");
+        styleLabel(lblRot, THEME.dim, 9, false);
+        var etMRotS = rowMRot.add("edittext", undefined, "0");
+        etMRotS.preferredSize.width = 36;
+        styleField(etMRotS);
+        var etMRotE = rowMRot.add("edittext", undefined, "0");
+        etMRotE.preferredSize.width = 36;
+        styleField(etMRotE);
+        var lblSkew = rowMRot.add("statictext", undefined, "Skew");
+        styleLabel(lblSkew, THEME.dim, 9, false);
+        var etMSkewS = rowMRot.add("edittext", undefined, "0");
+        etMSkewS.preferredSize.width = 36;
+        styleField(etMSkewS);
+        var etMSkewE = rowMRot.add("edittext", undefined, "0");
+        etMSkewE.preferredSize.width = 36;
+        styleField(etMSkewE);
+        var lblTrk = rowMRot.add("statictext", undefined, "Trk");
+        styleLabel(lblTrk, THEME.dim, 9, false);
+        var etMTrkS = rowMRot.add("edittext", undefined, "0");
+        etMTrkS.preferredSize.width = 36;
+        styleField(etMTrkS);
+        var etMTrkE = rowMRot.add("edittext", undefined, "0");
+        etMTrkE.preferredSize.width = 36;
+        styleField(etMTrkE);
+
+        var cPrev = addCard(dlg, null, "FRAME CURVE PREVIEW (0f = WORD REVEAL)");
+        var previewBox = cPrev.add("group");
+        previewBox.alignment     = ["fill", "top"];
+        previewBox.preferredSize = [440, 68];
+        previewBox.margins       = 0;
+
+        var motionItems = getMotionDropdownItems(ST.settings);
+        var initIdx = ddAnimStyle.selection ? ddAnimStyle.selection.index : 0;
+        var initId = (motionItems[initIdx]) ? motionItems[initIdx].id : "steady";
+        var draftState = { id: initId, isNew: false };
+        var previewCreated = false;
+
+        function easeIdFromDd() {
+            var idx = ddMEase.selection ? ddMEase.selection.index : 0;
+            if (idx === 1) { return "linear"; }
+            if (idx === 2) { return "hold"; }
+            return "ease";
+        }
+        function collectMotionDraft() {
+            var lbl = trimStr(etMLabel.text) || draftState.id;
+            return sanitizeMotionObject({
+                id:         draftState.isNew ? slugMotionId(lbl) : draftState.id,
+                label:      lbl,
+                startF:     parseInt(etMStartF.text, 10) || 0,
+                durF:       Math.max(1, parseInt(etMDurF.text, 10) || 6),
+                ease:       easeIdFromDd(),
+                fade:       chkMFade.value,
+                opStart:    parseFloat(etMOpS.text),
+                opEnd:      parseFloat(etMOpE.text),
+                posStart:   [parseFloat(etMPosSX.text) || 0, parseFloat(etMPosSY.text) || 0],
+                posEnd:     [parseFloat(etMPosEX.text) || 0, parseFloat(etMPosEY.text) || 0],
+                scaleStart: [parseFloat(etMScSX.text) || 100, parseFloat(etMScSY.text) || 100],
+                scaleEnd:   [parseFloat(etMScEX.text) || 100, parseFloat(etMScEY.text) || 100],
+                rotStart:   parseFloat(etMRotS.text) || 0,
+                rotEnd:     parseFloat(etMRotE.text) || 0,
+                skewStart:  parseFloat(etMSkewS.text) || 0,
+                skewEnd:    parseFloat(etMSkewE.text) || 0,
+                trackStart: parseFloat(etMTrkS.text) || 0,
+                trackEnd:   parseFloat(etMTrkE.text) || 0
+            }, draftState.id, lbl);
+        }
+        function redrawMotionPreview() {
+            try { previewBox.notify("onDraw"); } catch (e) {}
+        }
+
+        previewBox.onDraw = function () {
+            var g = this.graphics;
+            var sz = this.size;
+            if (!(sz.width > 0) || !(sz.height > 0)) { return; }
+            var d = collectMotionDraft();
+            try {
+                g.newPath();
+                g.rectPath(0, 0, sz.width, sz.height);
+                g.fillPath(g.newBrush(g.BrushType.SOLID_COLOR, [0.06, 0.06, 0.08, 1]));
+
+                var padL = 20, padR = 20, topY = 14, botY = sz.height - 22;
+                var plotW = Math.max(40, sz.width - padL - padR);
+                var plotH = Math.max(20, botY - topY);
+                var minF = Math.min(-10, d.startF - 2);
+                var maxF = Math.max(15, d.startF + d.durF + 3);
+                var spanF = Math.max(1, maxF - minF);
+                function xOf(f) { return padL + ((f - minF) / spanF) * plotW; }
+                function yOfOp(op) { return botY - (Math.max(0, Math.min(100, op)) / 100) * plotH; }
+
+                // Baseline + 0f Word Reveal marker (#EB2344)
+                g.newPath();
+                g.moveTo(padL, botY); g.lineTo(padL + plotW, botY);
+                g.strokePath(g.newPen(g.PenType.SOLID_COLOR, THEME.track, 1));
+                var xZero = xOf(0);
+                g.newPath();
+                g.moveTo(xZero, topY - 4); g.lineTo(xZero, botY);
+                g.strokePath(g.newPen(g.PenType.SOLID_COLOR, THEME.accent, 1));
+
+                // Active span bar
+                var x0 = xOf(d.startF), x1 = xOf(d.startF + d.durF);
+                g.newPath();
+                g.rectPath(x0, topY, Math.max(2, x1 - x0), plotH);
+                g.fillPath(g.newBrush(g.BrushType.SOLID_COLOR, [0.922, 0.137, 0.267, 0.14]));
+
+                // Opacity curve
+                var y0 = yOfOp(d.fade ? d.opStart : 100), y1 = yOfOp(d.fade ? d.opEnd : 100);
+                g.newPath();
+                g.moveTo(x0, y0);
+                if (d.ease === "hold") { g.lineTo(x1, y0); g.lineTo(x1, y1); }
+                else { g.lineTo(x1, y1); }
+                g.strokePath(g.newPen(g.PenType.SOLID_COLOR, THEME.ok, 2));
+
+                var lblTxt = d.startF + "f -> " + (d.startF + d.durF) + "f (" + d.ease + ")  |  Op " +
+                    d.opStart + "->" + d.opEnd + "%  |  Pos (" + d.posStart[0] + "," + d.posStart[1] + ")->(" +
+                    d.posEnd[0] + "," + d.posEnd[1] + ")  |  Sc " + d.scaleStart[0] + "->" + d.scaleEnd[0] + "%";
+                g.drawString(lblTxt, g.newPen(g.PenType.SOLID_COLOR, THEME.dim, 1), padL, sz.height - 16, uiFont(8, false));
+            } catch (eDr) {
+                try { g.drawString("Preview error: " + (eDr.message || String(eDr)), g.newPen(g.PenType.SOLID_COLOR, THEME.err, 1), 12, 24, uiFont(8, false)); } catch (e2) {}
+            }
+        };
+
+        function loadMotionIntoFields(mId, asNew) {
+            var eff = getEffectiveMotionDef(mId, ST.settings);
+            var ed = eff.custom ? eff : builtInMotionToEditable(mId);
+            draftState.id    = mId;
+            draftState.isNew = Boolean(asNew);
+            etMLabel.text  = asNew ? ((ed.label || mId) + " Custom") : (ed.label || mId);
+            etMStartF.text = String(ed.startF);
+            etMDurF.text   = String(ed.durF);
+            ddMEase.selection = ddMEase.items[ed.ease === "linear" ? 1 : (ed.ease === "hold" ? 2 : 0)];
+            etMOpS.text    = String(ed.opStart);
+            etMOpE.text    = String(ed.opEnd);
+            chkMFade.setValue(Boolean(ed.fade));
+            etMPosSX.text  = String(ed.posStart[0]);
+            etMPosSY.text  = String(ed.posStart[1]);
+            etMPosEX.text  = String(ed.posEnd[0]);
+            etMPosEY.text  = String(ed.posEnd[1]);
+            etMScSX.text   = String(ed.scaleStart[0]);
+            etMScSY.text   = String(ed.scaleStart[1]);
+            etMScEX.text   = String(ed.scaleEnd[0]);
+            etMScEY.text   = String(ed.scaleEnd[1]);
+            etMRotS.text   = String(ed.rotStart);
+            etMRotE.text   = String(ed.rotEnd);
+            etMSkewS.text  = String(ed.skewStart);
+            etMSkewE.text  = String(ed.skewEnd);
+            etMTrkS.text   = String(ed.trackStart);
+            etMTrkE.text   = String(ed.trackEnd);
+            var builtIn = !asNew && isBuiltInMotion(mId);
+            var hasOv = builtIn && ST.settings.motionOverrides && Boolean(ST.settings.motionOverrides[mId]);
+            setButtonEnabled(btnRenameMotion, !builtIn && !asNew);
+            setButtonEnabled(btnDelMotion, !builtIn && !asNew);
+            setButtonEnabled(btnResetMotion, hasOv);
+            redrawMotionPreview();
+        }
+        function rebuildMotionList(selectId) {
+            lbMotions.removeAll();
+            motionItems = getMotionDropdownItems(ST.settings);
+            var sel = 0;
+            for (var i = 0; i < motionItems.length; i++) {
+                var it = motionItems[i];
+                var tag = isBuiltInMotion(it.id)
+                    ? ((ST.settings.motionOverrides && ST.settings.motionOverrides[it.id]) ? " [Modified]" : "")
+                    : " [Custom]";
+                lbMotions.add("item", it.label + tag);
+                if (it.id === selectId) { sel = i; }
+            }
+            if (lbMotions.items.length > 0) {
+                try { lbMotions.selection = lbMotions.items[sel]; } catch (eS) {}
+            }
+        }
+
+        lbMotions.onChange = function () {
+            if (!lbMotions.selection) { return; }
+            var idx = lbMotions.selection.index;
+            if (idx >= 0 && idx < motionItems.length) { loadMotionIntoFields(motionItems[idx].id, false); }
+        };
+        var liveFields = [etMStartF, etMDurF, etMOpS, etMOpE, etMPosSX, etMPosSY, etMPosEX, etMPosEY, etMScSX, etMScSY, etMScEX, etMScEY, etMRotS, etMRotE, etMSkewS, etMSkewE, etMTrkS, etMTrkE];
+        for (var lfi = 0; lfi < liveFields.length; lfi++) { liveFields[lfi].onChange = redrawMotionPreview; }
+        ddMEase.onChange = chkMFade.onChange = redrawMotionPreview;
+
+        btnNewMotion.onClick = function () {
+            loadMotionIntoFields(draftState.id, true);
+            lblDlgMStatus.text = "Editing new custom motion — preview or click Save Motion.";
+            setFg(lblDlgMStatus, THEME.warn);
+        };
+        btnRenameMotion.onClick = function () {
+            var cIdx = getCustomMotionIndex(ST.settings, draftState.id);
+            if (cIdx < 0) { return; }
+            var newLbl = trimStr(etMLabel.text);
+            if (!newLbl) { lblDlgMStatus.text = "Name cannot be empty."; setFg(lblDlgMStatus, THEME.err); return; }
+            ST.settings.customMotions[cIdx].label = newLbl;
+            saveUserSettings(ST.settings);
+            rebuildMotionList(draftState.id);
+            refreshMotionDropdown(draftState.id);
+            lblDlgMStatus.text = "Renamed motion to '" + newLbl + "'.";
+            setFg(lblDlgMStatus, THEME.ok);
+        };
+        btnDelMotion.onClick = function () {
+            var cIdx = getCustomMotionIndex(ST.settings, draftState.id);
+            if (cIdx < 0) { return; }
+            var remLbl = ST.settings.customMotions[cIdx].label;
+            ST.settings.customMotions.splice(cIdx, 1);
+            saveUserSettings(ST.settings);
+            refreshMotionDropdown("steady");
+            rebuildMotionList("steady");
+            loadMotionIntoFields("steady", false);
+            lblDlgMStatus.text = "Deleted motion '" + remLbl + "'.";
+            setFg(lblDlgMStatus, THEME.warn);
+        };
+        btnResetMotion.onClick = function () {
+            if (!isBuiltInMotion(draftState.id) || !ST.settings.motionOverrides) { return; }
+            delete ST.settings.motionOverrides[draftState.id];
+            saveUserSettings(ST.settings);
+            rebuildMotionList(draftState.id);
+            loadMotionIntoFields(draftState.id, false);
+            lblDlgMStatus.text = "Reset '" + draftState.id + "' to built-in curve.";
+            setFg(lblDlgMStatus, THEME.ok);
+        };
+
+        var rowDlgMFoot = dlg.add("group");
+        rowDlgMFoot.orientation   = "row";
+        rowDlgMFoot.alignment     = ["fill", "bottom"];
+        rowDlgMFoot.alignChildren = ["left", "center"];
+        rowDlgMFoot.spacing       = 6;
+        var btnPreviewMotion = rowDlgMFoot.add("button", undefined, "Preview on Comp");
+        btnPreviewMotion.preferredSize = [116, 28];
+        styleButton(btnPreviewMotion, "secondary");
+        var btnSaveMotion = rowDlgMFoot.add("button", undefined, "Save Motion");
+        btnSaveMotion.alignment            = ["fill", "center"];
+        btnSaveMotion.preferredSize.height = 28;
+        styleButton(btnSaveMotion, "primary");
+        var btnCloseMotion = rowDlgMFoot.add("button", undefined, "Close");
+        btnCloseMotion.preferredSize = [60, 28];
+        styleButton(btnCloseMotion, "ghost");
+
+        var lblDlgMStatus = dlg.add("statictext", undefined, "Customize word motion start frame, duration, opacity & transform.");
+        styleLabel(lblDlgMStatus, THEME.dim, 8, false);
+
+        btnPreviewMotion.onClick = function () {
+            var res = previewMotionOnComp(getSelectedComp(), collectMotionDraft());
+            if (res.ok) {
+                previewCreated = true;
+                lblDlgMStatus.text = "Added temporary ACAP_PREVIEW at " + res.time.toFixed(2) + "s (auto-removed on Close).";
+                setFg(lblDlgMStatus, THEME.ok);
+            } else {
+                lblDlgMStatus.text = res.err;
+                setFg(lblDlgMStatus, THEME.err);
+            }
+        };
+        btnSaveMotion.onClick = function () {
+            var d = collectMotionDraft();
+            if (!isArr(ST.settings.customMotions)) { ST.settings.customMotions = []; }
+            if (!ST.settings.motionOverrides || typeof ST.settings.motionOverrides !== "object") { ST.settings.motionOverrides = {}; }
+            var saveId = d.id;
+            if (draftState.isNew) {
+                saveId = slugMotionId(d.label);
+                if (isBuiltInMotion(saveId)) { saveId = saveId + "_custom"; }
+                var baseId = saveId, n = 1;
+                while (getCustomMotionIndex(ST.settings, saveId) >= 0) { n++; saveId = baseId + "_" + n; }
+                d.id = saveId;
+                ST.settings.customMotions.push(serializeMotionForSave(d));
+            } else if (isBuiltInMotion(draftState.id)) {
+                d.id = draftState.id;
+                ST.settings.motionOverrides[draftState.id] = serializeMotionForSave(d);
+            } else {
+                var exIdx = getCustomMotionIndex(ST.settings, draftState.id);
+                if (exIdx >= 0) { ST.settings.customMotions[exIdx] = serializeMotionForSave(d); }
+                else { ST.settings.customMotions.push(serializeMotionForSave(d)); }
+            }
+            var okSave = saveUserSettings(ST.settings);
+            draftState.id = saveId;
+            draftState.isNew = false;
+            rebuildMotionList(saveId);
+            refreshMotionDropdown(saveId);
+            lblDlgMStatus.text = okSave ? ("Saved motion '" + d.label + "'!") : "Applied in memory (disk write failed).";
+            setFg(lblDlgMStatus, okSave ? THEME.ok : THEME.warn);
+            setStatus("Motion saved: " + d.label);
+        };
+        btnCloseMotion.onClick = function () {
+            if (previewCreated) { removePreviewLayer(getSelectedComp()); }
+            dlg.close();
+        };
+        dlg.onClose = function () {
+            if (previewCreated) { removePreviewLayer(getSelectedComp()); }
+        };
+        dlg.onResizing = dlg.onResize = function () { try { this.layout.resize(); } catch (e) {} };
+
+        rebuildMotionList(draftState.id);
+        loadMotionIntoFields(draftState.id, false);
+        dlg.center();
+        dlg.show();
+    }
     function applyTemplateToControls(tplKey) {
         var tpl = STYLES[tplKey] || STYLES[STYLE_KEYS[0]];
         for (var wmi = 0; wmi < WORD_DISPLAY_MODES.length; wmi++) {
@@ -4219,8 +5328,9 @@ function buildUI(root) {
                 break;
             }
         }
-        for (var ami = 0; ami < ANIM_STYLES.length; ami++) {
-            if (ANIM_STYLES[ami].id === (tpl.animStyle || "steady")) {
+        var mItemsT = getMotionDropdownItems(ST.settings);
+        for (var ami = 0; ami < mItemsT.length; ami++) {
+            if (mItemsT[ami].id === (tpl.animStyle || "steady")) {
                 ddAnimStyle.selection = ddAnimStyle.items[ami];
                 break;
             }
@@ -4239,12 +5349,13 @@ function buildUI(root) {
         var tplKey = ddTpl.selection ? ddTpl.selection.text : STYLE_KEYS[0];
         var base = STYLES[tplKey] || STYLES[STYLE_KEYS[0]];
         var wModeObj = WORD_DISPLAY_MODES[ddWordMode.selection ? ddWordMode.selection.index : 0];
-        var animObj  = ANIM_STYLES[ddAnimStyle.selection ? ddAnimStyle.selection.index : 0];
+        var mItemsR  = getMotionDropdownItems(ST.settings);
+        var animObj  = mItemsR[ddAnimStyle.selection ? ddAnimStyle.selection.index : 0] || ANIM_STYLES[0];
         var langObj  = LANGUAGES[ddLang.selection ? ddLang.selection.index : 0];
         var popS = parseFloat(etPopScale.text);
         if (isNaN(popS) || popS < 10) { popS = 100; }
-        var animDef = ANIM_DEFS[animObj.id] || ANIM_DEFS.steady;
-        var popF = (animObj.id === "steady") ? 0 : (animDef.fadeF ? animDef.fadeF : (base.popF > 0 ? base.popF : 4));
+        var effMotion = getEffectiveMotionDef(animObj.id, ST.settings);
+        var popF = effMotion.custom ? effMotion.durF : ((animObj.id === "steady") ? 0 : (effMotion.fadeF ? effMotion.fadeF : (base.popF > 0 ? base.popF : 4)));
         var gapVal = (!isNaN(ST.settings.wordGap) && ST.settings.wordGap >= 0) ? ST.settings.wordGap : DEFAULT_WORD_GAP;
         var defSize = (!isNaN(ST.settings.defaultSize) && ST.settings.defaultSize > 0) ? ST.settings.defaultSize : DEFAULT_SIZE;
         var posYVal = (!isNaN(ST.settings.defaultPosY) && ST.settings.defaultPosY >= 0 && ST.settings.defaultPosY <= 1) ? ST.settings.defaultPosY : DEFAULT_POS_Y;
@@ -4275,6 +5386,7 @@ function buildUI(root) {
             word: {
                 mode:        wModeObj.id,
                 animStyle:   animObj.id,
+                motionDef:   effMotion.custom ? effMotion : null,
                 multiColor:  chkMultiColor.value,
                 neverRepeat: Boolean(ST.settings.neverRepeatColor),
                 stripPunct:  Boolean(ST.settings.stripPunct),
@@ -4287,14 +5399,18 @@ function buildUI(root) {
                 hiColor:     hiRgb
             },
             line: {
-                wpl:      Math.max(1, parseInt(etWpl.text, 10) || base.wpl),
-                maxChars: Math.max(8, parseInt(etMaxChars.text, 10) || base.maxChars),
-                maxLines: maxLinesVal,
-                pause:    gapVal,
-                size:     sizeVal,
-                posY:     posYVal,
-                shadow:   chkShadow.value
-            }
+                wpl:          Math.max(1, parseInt(etWpl.text, 10) || base.wpl),
+                maxChars:     Math.max(8, parseInt(etMaxChars.text, 10) || base.maxChars),
+                maxLines:     maxLinesVal,
+                pause:        gapVal,
+                smoothTiming: Boolean(ST.settings.smoothTiming),
+                size:         sizeVal,
+                posY:         posYVal,
+                shadow:       chkShadow.value
+            },
+            ffxPath: (ddFfx.selection && ddFfx.selection.index > 0 && ffxPresetEntries[ddFfx.selection.index - 1])
+                ? ffxPresetEntries[ddFfx.selection.index - 1].path
+                : ""
         };
     }
     function buildCacheKey(comp, spec, langCode, modelName) {
@@ -4302,15 +5418,15 @@ function buildUI(root) {
         var baseId = buildTargetBaseId(comp, spec);
         var dInfo = loadHinglishDict(getActiveDictPath(ST.settings));
         var promptSig = strHash((ST.settings.extraPrompt || "") + "|" + (dInfo.initial_prompt || ""));
-        var tail = Math.round(span.start * 100) + "" + Math.round(span.end * 100) + "" + langCode + "" + modelName + "" + promptSig;
-        return sanitizeFileKey(baseId, 28) + strHash(baseId) + sanitizeFileKey(tail, 60);
+        var tail = Math.round(span.start * 100) + "_" + Math.round(span.end * 100) + "_" + langCode + "_" + modelName + "_" + promptSig;
+        return sanitizeFileKey(baseId, 28) + "_" + strHash(baseId) + "_" + sanitizeFileKey(tail, 60);
     }
     function readJsonWordsIfValid(filePath) {
         var f = new File(filePath);
         if (!f.exists) { return null; }
         try {
             f.encoding = "UTF-8";
-            f.open("r");
+            if (!f.open("r")) { return null; }
             var txt = f.read();
             f.close();
             var parsed = JSON_AC.parse(txt);
@@ -4404,7 +5520,7 @@ function buildUI(root) {
             ST.editLayer = null;
             return false;
         }
-        if (lyr.name.indexOf("ACAP") !== 0) {
+        if (lyr.name.indexOf("ACAP_") !== 0) {
             if (!confirm("'" + lyr.name + "' is not an AutoCaption layer.\nApply & Regenerate will replace its text animators and drop shadow. Continue?")) {
                 return false;
             }
@@ -4441,9 +5557,9 @@ function buildUI(root) {
             var isHybridChild = false;
             try { isHybridChild = Boolean(lyr.parent && lyr.parent.name.indexOf("ACAP_GRP_") === 0); } catch (e0) {}
             if (lyr.name.indexOf("ACAP_") === 0) {
-                var hybMatch = lyr.name.match(/^(ACAP_G\d+W\d+)/);
+                var hybMatch = lyr.name.match(/^(ACAP_G\d+_W\d+_)/);
                 var numMatch = lyr.name.match(/^ACAP_(\d+)/);
-                var numPrefix = hybMatch ? hybMatch[1] : (numMatch ? ("ACAP" + numMatch[1] + "") : "ACAP_ED");
+                var numPrefix = hybMatch ? hybMatch[1] : (numMatch ? ("ACAP_" + numMatch[1] + "_") : "ACAP_ED_");
                 var preview = formatCaptionWordsLayout(prepared).text.replace(/\r/g, " ").substring(0, 18);
                 lyr.name = numPrefix + preview;
             }
@@ -4549,7 +5665,7 @@ function buildUI(root) {
             ST.stagedComp  = null;
             ST.stagedSrtSnapshot = "";
             etSrtPath.text = p;
-            etSrtContent.text = String(content || "").replace(/^﻿/, "").replace(/\r\n|\r/g, "\r\n");
+            etSrtContent.text = String(content || "").replace(/^\uFEFF/, "").replace(/\r\n|\r/g, "\r\n");
             var parsed = updateSrtParseStatus();
             if (parsed && parsed.ok) {
                 setStatus("Loaded SRT: " + parsed.cues + " cues (" + parsed.words.length + " words). Click APPLY TO COMP.");
@@ -4584,7 +5700,7 @@ function buildUI(root) {
             tag = "BATCH" + spec.layers.length;
         }
         var baseId = comp.name + "|" + tag;
-        return sanitizeFileKey(baseId, 28) + "_" + strHash(baseId) + "srt" + strHash(srtText);
+        return sanitizeFileKey(baseId, 28) + "_" + strHash(baseId) + "_srt_" + strHash(srtText);
     }
     function buildSrtFromWordsForSpec(comp, spec, rawWords, style) {
         var wordsAll = prepareWords(rawWords, {
@@ -4806,14 +5922,11 @@ function buildUI(root) {
         var outFile = pickSrtSaveFile(sanitizeFileKey(comp.name, 40) + ".srt");
         if (!outFile) { return false; }
         try {
-            outFile.encoding = "UTF-8";
-            try { outFile.lineFeed = "Unix"; } catch (eLf) {}
-            if (!outFile.open("w")) {
-                alert("Could not open destination file for writing:\n" + outFile.fsName);
+            var wrRes = writeUtf8SrtFile(outFile, srtBody);
+            if (!wrRes.ok) {
+                alert(wrRes.err);
                 return false;
             }
-            outFile.write(srtBody);
-            outFile.close();
             setProgress(100);
             setStatus("Exported " + cues.length + " SRT cue(s) -> " + outFile.name);
             txLog.text = "Exported " + cues.length + " SRT cue(s) to:\n" + outFile.fsName;
@@ -4849,7 +5962,8 @@ function buildUI(root) {
         if (ddTpl.selection) { applyTemplateToControls(ddTpl.selection.text); }
     };
     ddAnimStyle.onChange = function () {
-        var animObj = ANIM_STYLES[ddAnimStyle.selection ? ddAnimStyle.selection.index : 0];
+        var mListC = getMotionDropdownItems(ST.settings);
+        var animObj = mListC[ddAnimStyle.selection ? ddAnimStyle.selection.index : 0] || ANIM_STYLES[0];
         if (animObj.id === "overshoot" && parseFloat(etPopScale.text) === 100) {
             etPopScale.text = "120";
         } else if (animObj.id === "steady") {
@@ -4881,7 +5995,7 @@ function buildUI(root) {
     };
     btnSrtBrowse.onClick = function () {
         var picked = null;
-        try { picked = File.openDialog("Select .srt subtitle file", ".srt;.SRT"); } catch (e) {}
+        try { picked = File.openDialog("Select .srt subtitle file", "*.srt;*.SRT"); } catch (e) {}
         if (picked) { loadSrtFilePath(picked.fsName || String(picked)); }
     };
     btnSrtLoad.onClick = function () {
@@ -4905,10 +6019,12 @@ function buildUI(root) {
         if (srtParsePending) { return; }
         srtParsePending = true;
         try {
-            $.global.__AC_SrtParseTick = function () {
+            var g = getAcGlobals();
+            g.srtParseTick = function () {
                 srtParsePending = false;
                 try { updateSrtParseStatus(); } catch (eSp) {}
             };
+            $.global.__AC_SrtParseTick = g.srtParseTick;
             app.scheduleTask("__AC_SrtParseTick()", 300, false);
         } catch (eSch) {
             srtParsePending = false;
@@ -4916,10 +6032,316 @@ function buildUI(root) {
         }
     };
     ddSrtAnchor.onChange    = function () { updateSrtParseStatus(); };
+    function parseSrtToCuesList(srtText) {
+        var parsed = parseSrtContent(srtText, 0);
+        if (!parsed || !parsed.ok) { return []; }
+        var blocks = groupCueBlocks(parsed.words);
+        var out = [];
+        for (var i = 0; i < blocks.length; i++) {
+            var b = blocks[i];
+            var txt = trimStr(formatCaptionWordsLayout(b.words).text.replace(/\r\n|\r|\n/g, " ").replace(/\s+/g, " "));
+            if (!txt) { continue; }
+            out.push({ start: b.start, end: Math.max(b.start + 0.05, b.end), text: txt });
+        }
+        return out;
+    }
+    function openCueListEditorDialog() {
+        var cues = parseSrtToCuesList(String(etSrtContent.text || ""));
+        if (cues.length === 0) {
+            alert("No valid SRT cues loaded yet.\nClick GENERATE SRT or Browse an .srt file first.");
+            return;
+        }
+        var comp = getSelectedComp();
+        var spec = getSelectedTargetSpec();
+        var anchorShift = getSrtAnchorShiftSec(comp, spec);
+        var dirty = false;
+
+        var dlg = new Window("dialog", "Visual Cue List Editor", undefined, { resizeable: true });
+        dlg.orientation   = "column";
+        dlg.alignChildren = ["fill", "top"];
+        dlg.spacing       = 7;
+        dlg.margins       = 10;
+        dlg.preferredSize = [520, 460];
+        setBg(dlg, THEME.app);
+
+        var cList = addCard(dlg, null, "CUES (SELECT TO JUMP PLAYHEAD & EDIT)");
+        cList.alignment = ["fill", "fill"];
+        var rowCueFilter = addRow(cList, "Search", 48);
+        var etCueSearch = rowCueFilter.add("edittext", undefined, "");
+        etCueSearch.alignment = ["fill", "center"];
+        styleField(etCueSearch);
+        var chkAutoJump = addChip(rowCueFilter, "Jump Playhead", true, "Move comp playhead (CTI) to the selected cue start time");
+        var lblCueCount = rowCueFilter.add("statictext", undefined, cues.length + " cues");
+        lblCueCount.preferredSize.width = 58;
+        styleLabel(lblCueCount, THEME.dim, 8, false);
+
+        var lbCues = cList.add("listbox", undefined, [], {
+            numberOfColumns: 3,
+            showHeaders: true,
+            columnTitles: ["#", "Time", "Caption Text"],
+            columnWidths: [34, 150, 290]
+        });
+        lbCues.alignment     = ["fill", "fill"];
+        lbCues.preferredSize = [480, 195];
+
+        var cEditCue = addCard(dlg, null, "SELECTED CUE");
+        var rowCueTime = addRow(cEditCue, "Time", 44);
+        var lblCStart = rowCueTime.add("statictext", undefined, "Start(s)");
+        styleLabel(lblCStart, THEME.dim, 9, false);
+        var etCStart = rowCueTime.add("edittext", undefined, "0.00");
+        etCStart.preferredSize.width = 62;
+        styleField(etCStart);
+        var lblCEnd = rowCueTime.add("statictext", undefined, "End(s)");
+        styleLabel(lblCEnd, THEME.dim, 9, false);
+        var etCEnd = rowCueTime.add("edittext", undefined, "0.50");
+        etCEnd.preferredSize.width = 62;
+        styleField(etCEnd);
+        var btnCueJump = rowCueTime.add("button", undefined, "Jump");
+        btnCueJump.preferredSize = [52, 22];
+        styleButton(btnCueJump, "secondary");
+        btnCueJump.helpTip = "Move After Effects playhead (CTI) to this cue's start time";
+
+        var rowCueTxt = addRow(cEditCue, "Text", 44);
+        var etCText = rowCueTxt.add("edittext", undefined, "");
+        etCText.alignment = ["fill", "center"];
+        styleField(etCText);
+
+        var rowCueOps = cEditCue.add("group");
+        rowCueOps.orientation   = "row";
+        rowCueOps.alignment     = ["fill", "top"];
+        rowCueOps.alignChildren = ["left", "center"];
+        rowCueOps.spacing       = 6;
+        var btnCueUpdate = rowCueOps.add("button", undefined, "Update Cue");
+        btnCueUpdate.preferredSize = [86, 24];
+        styleButton(btnCueUpdate, "secondary");
+        var btnCueSplit = rowCueOps.add("button", undefined, "Split");
+        btnCueSplit.preferredSize = [56, 24];
+        styleButton(btnCueSplit, "secondary");
+        btnCueSplit.helpTip = "Split the selected cue into two cues at its word midpoint";
+        var btnCueMerge = rowCueOps.add("button", undefined, "Merge Next");
+        btnCueMerge.preferredSize = [84, 24];
+        styleButton(btnCueMerge, "secondary");
+        btnCueMerge.helpTip = "Merge the selected cue with the following cue";
+        var btnCueDel = rowCueOps.add("button", undefined, "Delete");
+        btnCueDel.preferredSize = [60, 24];
+        styleButton(btnCueDel, "danger");
+
+        var rowCueFoot = dlg.add("group");
+        rowCueFoot.orientation   = "row";
+        rowCueFoot.alignment     = ["fill", "bottom"];
+        rowCueFoot.alignChildren = ["left", "center"];
+        rowCueFoot.spacing       = 6;
+        var btnCueSave = rowCueFoot.add("button", undefined, "Save Cues");
+        btnCueSave.alignment            = ["fill", "center"];
+        btnCueSave.preferredSize.height = 28;
+        styleButton(btnCueSave, "primary");
+        var btnCueExport = rowCueFoot.add("button", undefined, "Export SRT");
+        btnCueExport.preferredSize = [82, 28];
+        styleButton(btnCueExport, "ghost");
+        var btnCueCancel = rowCueFoot.add("button", undefined, "Cancel");
+        btnCueCancel.preferredSize = [64, 28];
+        styleButton(btnCueCancel, "secondary");
+
+        var lblCueStatus = dlg.add("statictext", undefined, comp ? ("Linked to comp: " + comp.name) : "No active comp (playhead jump unavailable).");
+        styleLabel(lblCueStatus, THEME.dim, 8, false);
+
+        var shownIndices = [];
+        var selectedCueIdx = -1;
+
+        function jumpCompToCue(cObj) {
+            if (!cObj || !comp) { return; }
+            try { comp.time = Math.max(0, Math.min(comp.duration, cObj.start + anchorShift)); } catch (e) {}
+        }
+        function rebuildCueList(keepIdx) {
+            lbCues.removeAll();
+            shownIndices = [];
+            var q = trimStr(etCueSearch.text).toLowerCase();
+            var selectRow = -1;
+            for (var i = 0; i < cues.length; i++) {
+                var c = cues[i];
+                if (q && c.text.toLowerCase().indexOf(q) < 0) { continue; }
+                var rowIdx = shownIndices.length;
+                shownIndices.push(i);
+                var it = lbCues.add("item", String(i + 1));
+                var timeLabel = formatSrtTimestamp(c.start).substring(0, 12) + " - " + formatSrtTimestamp(c.end).substring(0, 12);
+                try {
+                    if (it.subItems && it.subItems.length >= 2) {
+                        it.subItems[0].text = timeLabel;
+                        it.subItems[1].text = c.text;
+                    }
+                } catch (eSub) {}
+                if (i === keepIdx) { selectRow = rowIdx; }
+            }
+            lblCueCount.text = (shownIndices.length === cues.length) ? (cues.length + " cues") : (shownIndices.length + "/" + cues.length);
+            if (selectRow < 0 && lbCues.items.length > 0) { selectRow = 0; }
+            if (selectRow >= 0 && lbCues.items.length > selectRow) {
+                try { lbCues.selection = lbCues.items[selectRow]; } catch (eSel) {}
+                loadSelectedCueIntoFields(shownIndices[selectRow], false);
+            } else {
+                selectedCueIdx = -1;
+                etCStart.text = ""; etCEnd.text = ""; etCText.text = "";
+            }
+        }
+        function loadSelectedCueIntoFields(realIdx, allowJump) {
+            if (realIdx < 0 || realIdx >= cues.length) { return; }
+            selectedCueIdx = realIdx;
+            var c = cues[realIdx];
+            etCStart.text = c.start.toFixed(2);
+            etCEnd.text   = c.end.toFixed(2);
+            etCText.text  = c.text;
+            setButtonEnabled(btnCueMerge, realIdx < cues.length - 1);
+            if (allowJump && chkAutoJump.value) { jumpCompToCue(c); }
+        }
+
+        lbCues.onChange = function () {
+            if (!lbCues.selection) { return; }
+            var rIdx = lbCues.selection.index;
+            if (rIdx >= 0 && rIdx < shownIndices.length) {
+                loadSelectedCueIntoFields(shownIndices[rIdx], true);
+            }
+        };
+        lbCues.onDoubleClick = function () {
+            if (selectedCueIdx >= 0 && selectedCueIdx < cues.length) {
+                jumpCompToCue(cues[selectedCueIdx]);
+            }
+        };
+        etCueSearch.onChanging = etCueSearch.onChange = function () { rebuildCueList(selectedCueIdx); };
+        btnCueJump.onClick = function () {
+            if (selectedCueIdx >= 0 && selectedCueIdx < cues.length) {
+                jumpCompToCue(cues[selectedCueIdx]);
+                lblCueStatus.text = "Jumped playhead to " + (cues[selectedCueIdx].start + anchorShift).toFixed(2) + "s.";
+                setFg(lblCueStatus, THEME.ok);
+            }
+        };
+        btnCueUpdate.onClick = function () {
+            if (selectedCueIdx < 0 || selectedCueIdx >= cues.length) { return; }
+            var sVal = parseFloat(etCStart.text);
+            var eVal = parseFloat(etCEnd.text);
+            var tVal = trimStr(etCText.text);
+            if (isNaN(sVal) || isNaN(eVal) || sVal < 0 || eVal <= sVal) {
+                lblCueStatus.text = "Invalid time range (End must be greater than Start >= 0).";
+                setFg(lblCueStatus, THEME.err);
+                return;
+            }
+            if (!tVal) {
+                lblCueStatus.text = "Cue text cannot be empty (use Delete to remove).";
+                setFg(lblCueStatus, THEME.err);
+                return;
+            }
+            var updatedObj = { start: sVal, end: eVal, text: tVal };
+            cues[selectedCueIdx] = updatedObj;
+            cues.sort(function (a, b) {
+                if (Math.abs(a.start - b.start) > 0.0001) { return a.start - b.start; }
+                return a.end - b.end;
+            });
+            var movedIdx = selectedCueIdx;
+            for (var mi = 0; mi < cues.length; mi++) {
+                if (cues[mi] === updatedObj) { movedIdx = mi; break; }
+            }
+            dirty = true;
+            rebuildCueList(movedIdx);
+            lblCueStatus.text = "Updated cue #" + (movedIdx + 1) + ".";
+            setFg(lblCueStatus, THEME.ok);
+        };
+        btnCueSplit.onClick = function () {
+            if (selectedCueIdx < 0 || selectedCueIdx >= cues.length) { return; }
+            var c = cues[selectedCueIdx];
+            var words = trimStr(c.text).split(/\s+/);
+            if (words.length < 2) {
+                lblCueStatus.text = "Need at least 2 words to split a cue.";
+                setFg(lblCueStatus, THEME.warn);
+                return;
+            }
+            var span = c.end - c.start;
+            if (span < 0.12) {
+                lblCueStatus.text = "Cue is too short to split (needs at least 0.12s).";
+                setFg(lblCueStatus, THEME.warn);
+                return;
+            }
+            var cut = Math.ceil(words.length / 2);
+            var leftTxt  = words.slice(0, cut).join(" ");
+            var rightTxt = words.slice(cut).join(" ");
+            var totalChars = Math.max(1, leftTxt.length + rightTxt.length);
+            var midT = c.start + span * (leftTxt.length / totalChars);
+            midT = Math.max(c.start + 0.05, Math.min(c.end - 0.05, Math.round(midT * 1000) / 1000));
+            cues.splice(selectedCueIdx, 1,
+                { start: c.start, end: midT, text: leftTxt },
+                { start: midT,    end: c.end, text: rightTxt }
+            );
+            dirty = true;
+            rebuildCueList(selectedCueIdx);
+            lblCueStatus.text = "Split cue into #" + (selectedCueIdx + 1) + " & #" + (selectedCueIdx + 2) + ".";
+            setFg(lblCueStatus, THEME.ok);
+        };
+        btnCueMerge.onClick = function () {
+            if (selectedCueIdx < 0 || selectedCueIdx >= cues.length - 1) { return; }
+            var c1 = cues[selectedCueIdx];
+            var c2 = cues[selectedCueIdx + 1];
+            cues.splice(selectedCueIdx, 2, {
+                start: c1.start,
+                end:   Math.max(c1.start + 0.05, c2.end),
+                text:  trimStr(c1.text + " " + c2.text)
+            });
+            dirty = true;
+            rebuildCueList(selectedCueIdx);
+            lblCueStatus.text = "Merged into cue #" + (selectedCueIdx + 1) + ".";
+            setFg(lblCueStatus, THEME.ok);
+        };
+        btnCueDel.onClick = function () {
+            if (selectedCueIdx < 0 || selectedCueIdx >= cues.length) { return; }
+            var delNum = selectedCueIdx + 1;
+            cues.splice(selectedCueIdx, 1);
+            dirty = true;
+            rebuildCueList(Math.max(0, selectedCueIdx - 1));
+            lblCueStatus.text = "Deleted cue #" + delNum + ".";
+            setFg(lblCueStatus, THEME.warn);
+        };
+        btnCueExport.onClick = function () {
+            var body = buildSrtStringFromCues(cues);
+            if (!body) { lblCueStatus.text = "Nothing to export."; setFg(lblCueStatus, THEME.err); return; }
+            var outFile = pickSrtSaveFile((comp ? sanitizeFileKey(comp.name, 40) : "captions") + ".srt");
+            if (!outFile) { return; }
+            try {
+                var wrRes = writeUtf8SrtFile(outFile, body);
+                if (!wrRes.ok) {
+                    lblCueStatus.text = wrRes.err;
+                    setFg(lblCueStatus, THEME.err);
+                    return;
+                }
+                lblCueStatus.text = "Exported " + cues.length + " cues to " + outFile.name + ".";
+                setFg(lblCueStatus, THEME.ok);
+            } catch (eWr) {
+                lblCueStatus.text = "Export error: " + (eWr.message || String(eWr));
+                setFg(lblCueStatus, THEME.err);
+            }
+        };
+        btnCueSave.onClick = function () {
+            if (dirty) {
+                var newSrt = buildSrtStringFromCues(cues);
+                etSrtContent.text = newSrt ? newSrt.replace(/\n/g, "\r\n") : "";
+                ST.stagedWords = null;
+                ST.stagedKey = "";
+                ST.stagedComp = null;
+                ST.stagedSrtSnapshot = "";
+                updateSrtParseStatus();
+                setStatus("Updated SRT cues (" + cues.length + "). Click APPLY TO COMP.");
+            }
+            dlg.close();
+        };
+        btnCueCancel.onClick = function () { dlg.close(); };
+        dlg.onResizing = dlg.onResize = function () { try { this.layout.resize(); } catch (e) {} };
+
+        rebuildCueList(0);
+        dlg.center();
+        dlg.show();
+    }
     btnSrtSync.onClick = function () {
         syncProjectComps(true);
         syncSrtSummary();
         setStatus(ST.comps.length > 0 ? "Synced active comp & layer." : "No composition found.", ST.comps.length > 0 ? THEME.ok : THEME.warn);
+    };
+    btnSrtCueEditor.onClick = function () {
+        openCueListEditorDialog();
     };
     btnDefSafePos.onClick = function () {
         etDefPosY.text = "0.78";
@@ -4957,6 +6379,32 @@ function buildUI(root) {
         });
     };
     btnBackCaptions.onClick = function () { switchScreen("captions"); };
+    btnBrowsePy.onClick = function () {
+        var picked = null;
+        try { picked = File.openDialog("Select python.exe", "*.exe"); } catch (e) {}
+        if (picked) { etDefPyExe.text = picked.fsName || String(picked); }
+    };
+    btnAutoPy.onClick = function () {
+        var found = autoDetectPythonExe();
+        if (found) {
+            etDefPyExe.text = found;
+            lblSettingsStatus.text = "Detected Python: " + (new File(found)).fsName;
+            setFg(lblSettingsStatus, THEME.ok);
+        } else {
+            lblSettingsStatus.text = "Could not auto-detect Python. Click '...' to browse.";
+            setFg(lblSettingsStatus, THEME.err);
+        }
+    };
+    btnBrowseScr.onClick = function () {
+        var picked = null;
+        try { picked = File.openDialog("Select transcribe.py", "*.py"); } catch (e) {}
+        if (picked) { etDefTransPy.text = picked.fsName || String(picked); }
+    };
+    btnBrowseFfx.onClick = function () {
+        var picked = null;
+        try { picked = Folder.selectDialog("Select .ffx Presets Folder"); } catch (e) {}
+        if (picked) { etDefFfxDir.text = picked.fsName || String(picked); }
+    };
     btnRunPreflight.onClick = function () { refreshPreflightUI(true); };
     ddDefKaraoke.onChange = function () {
         if (!ddDefKaraoke.selection) { return; }
@@ -4981,6 +6429,24 @@ function buildUI(root) {
     ddDefHindiFont.onChange = function () { updateHindiFontWarning(); };
     ddDefLang.onChange      = function () { updateHindiFontWarning(); };
     ddDefModel.onChange     = function () { refreshPreflightUI(false); };
+    btnFfxScan.onClick = function () {
+        refreshFfxDropdown();
+        setStatus("Found " + ffxPresetEntries.length + " .ffx preset(s).", ffxPresetEntries.length > 0 ? THEME.ok : THEME.warn);
+    };
+    btnFfxFolder.onClick = function () {
+        var fp = getActiveFfxFolder(ST.settings);
+        var dir = new Folder(fp);
+        if (!dir.exists) { try { dir.create(); } catch (e0) {} }
+        try { dir.execute(); } catch (e1) { alert("Drop .ffx files into:\n" + fp); }
+    };
+    btnEditMotion.onClick = function () { openMotionEditorDialog(); };
+    btnResetPalette.onClick = function () {
+        paletteDraftHex = DEFAULT_PALETTE_HEX.slice();
+        for (var rpi = 0; rpi < paletteSwatches.length; rpi++) {
+            setBg(paletteSwatches[rpi], hexToRgbNorm(paletteDraftHex[rpi]));
+            paletteSwatches[rpi].helpTip = "Palette Color " + (rpi + 1) + " (" + paletteDraftHex[rpi] + ") — click to change";
+        }
+    };
     btnManageDict.onClick = function () { openDictManagerDialog(); };
     btnQuickAddDict.onClick = function () {
         var wk = trimStr(etQuickWrong.text).toLowerCase();
@@ -5047,13 +6513,23 @@ function buildUI(root) {
             neverRepeatColor:  chkDefNeverRep.value,
             stripPunct:        chkDefStripPunct.value,
             resAwareScaling:   chkDefResScale.value,
+            smoothTiming:      chkDefSmoothTiming.value,
             karaokeHex:        normalizeHexColor(etDefKaraokeHex.text, "#FFD700"),
+            paletteHex:        paletteDraftHex.slice(),
+            customMotions:     isArr(ST.settings.customMotions) ? ST.settings.customMotions.slice() : [],
+            motionOverrides:   (ST.settings.motionOverrides && typeof ST.settings.motionOverrides === "object") ? ST.settings.motionOverrides : {},
             extraPrompt:       trimStr(etDefPrompt.text),
-            dictPath:          getActiveDictPath(ST.settings)
+            pythonExe:         trimStr(etDefPyExe.text) || PYTHON_EXE,
+            transcribePy:      trimStr(etDefTransPy.text) || TRANSCRIBE_PY,
+            dictPath:          getActiveDictPath(ST.settings),
+            ffxFolder:         trimStr(etDefFfxDir.text) || DEFAULT_FFX_DIR
         };
+        syncPaletteFromSettings(ST.settings.paletteHex);
         ST.fontMemo = {};   // font defaults may have changed
+        _rectFitCache = {}; // font/size defaults may have changed
         var ok = saveUserSettings(ST.settings);
         syncSettingsToSettingsUI();
+        refreshFfxDropdown();
         selectDropdownByLangAndModel(ST.settings.defaultLang, ST.settings.defaultModel);
         applyTemplateToControls(ddTpl.selection ? ddTpl.selection.text : STYLE_KEYS[0]);
         updateLineFieldStates();
@@ -5063,13 +6539,24 @@ function buildUI(root) {
         setStatus(ok ? "Defaults saved." : "Defaults applied (not saved to disk).", ok ? THEME.ok : THEME.warn);
     };
     btnResetSettings.onClick = function () {
+        if (!confirm("Reset all Settings defaults to factory values?\n(Your saved custom motions and motion overrides will be kept.)")) {
+            return;
+        }
+        var keepMotions = isArr(ST.settings.customMotions) ? ST.settings.customMotions.slice() : [];
+        var keepMotionOv = (ST.settings.motionOverrides && typeof ST.settings.motionOverrides === "object") ? ST.settings.motionOverrides : {};
         ST.settings = getDefaultUserSettings();
+        ST.settings.customMotions = keepMotions;
+        ST.settings.motionOverrides = keepMotionOv;
+        syncPaletteFromSettings(ST.settings.paletteHex);
         ST.fontMemo = {};
+        _rectFitCache = {};
         saveUserSettings(ST.settings);
         syncSettingsToSettingsUI();
+        refreshFfxDropdown();
+        refreshMotionDropdown();
         selectDropdownByLangAndModel(ST.settings.defaultLang, ST.settings.defaultModel);
-        applyTemplateToControls(ddTpl.selection ? ddTpl.selection.text : STYLE_KEYS[0]);
-        lblSettingsStatus.text = "Reset to factory defaults.";
+        applyTemplateToControls(STYLE_KEYS[0]);
+        lblSettingsStatus.text = "Reset to factory defaults (custom motions kept).";
         setFg(lblSettingsStatus, THEME.dim);
         setStatus("Settings reset to factory defaults.", THEME.warn);
     };
@@ -5106,7 +6593,7 @@ function buildUI(root) {
         }
         var ctx = getActiveCacheContext();
         if (!ctx || !ctx.words) {
-            alert("No existing ACAP** caption layers or cached transcription found.\nClick GENERATE SRT first.");
+            alert("No existing ACAP_* caption layers or cached transcription found.\nClick GENERATE SRT first.");
             return;
         }
         if (ctx.spec.kind === "batch" && ctx.spec.layers.length === 0) {
@@ -5171,7 +6658,8 @@ function buildUI(root) {
             output:        ctx.cachePath,
             dict_path:     getActiveDictPath(ST.settings),
             extra_prompt:  ST.settings.extraPrompt || "",
-            strip_punct:   false
+            strip_punct:   false,
+            settingsObj:   ST.settings
         }, {
             onProgress: function (pct, msg, etaStr) {
                 setProgress(Math.min(92, Math.max(10, Math.round(10 + pct * 0.82))));
@@ -5202,7 +6690,9 @@ function buildUI(root) {
     syncProjectComps(true);
     syncSettingsToSettingsUI();
     selectDropdownByLangAndModel(ST.settings.defaultLang, ST.settings.defaultModel);
+    refreshMotionDropdown();
     applyTemplateToControls(STYLE_KEYS[0]);
+    refreshFfxDropdown("");
     switchSourceMode("layer");
     switchSettingsPage("text");
     switchScreen("captions");
@@ -5210,11 +6700,13 @@ function buildUI(root) {
     setStatus("Ready.");
     function scheduleBarProbe(delayMs) {
         try {
-            $.global.__AC_BarProbe = function () {
+            var g = getAcGlobals();
+            g.barProbe = function () {
                 try {
                     if (!pb.isCustomDrawn()) { pb.useNativeFallback(); safeLayout(); }
                 } catch (e) {}
             };
+            $.global.__AC_BarProbe = g.barProbe;
             app.scheduleTask("__AC_BarProbe()", delayMs, false);
         } catch (e) {}
     }
